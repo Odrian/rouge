@@ -1,3 +1,4 @@
+use core::num::NonZeroU32;
 use rand::{Rng, seq::SliceRandom as _};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,35 +18,51 @@ pub enum Action {
     HealSelf { amount: u32 },
 }
 
+impl Action {
+    pub fn new_full_heart(hp: u32) -> Self {
+        Self::IsHeart { hp, max_hp: hp }
+    }
+    pub fn new_damage(amount: u32) -> Self {
+        Self::Damage { amount }
+    }
+    pub fn new_heal(amount: u32) -> Self {
+        Self::HealSelf { amount }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Continuation {
     Always,
     Never,
-    After { remaining: u32 },
-    First { remaining: u32 },
+    After { remaining: NonZeroU32 },
+    First { remaining: NonZeroU32 },
     Shuffle,
 }
 
 impl Continuation {
+    pub fn new_after(n: u32) -> Self {
+        match NonZeroU32::new(n) {
+            Some(remaining) => Self::After { remaining },
+            None => Self::Always,
+        }
+    }
+    pub fn new_first(n: u32) -> Self {
+        match NonZeroU32::new(n) {
+            Some(remaining) => Self::First { remaining },
+            None => Self::Never,
+        }
+    }
     fn allow_children(&mut self) -> bool {
         match self {
             Self::Always | Self::Shuffle => true,
             Self::Never => false,
             Self::After { remaining } => {
-                let allow = *remaining == 0;
-                *remaining = remaining.saturating_sub(1);
-                if *remaining == 0 {
-                    *self = Self::Always;
-                }
-                allow
+                *self = Self::new_after(remaining.get().saturating_sub(1));
+                false
             }
             Self::First { remaining } => {
-                let allow = *remaining > 0;
-                *remaining = remaining.saturating_sub(1);
-                if *remaining == 0 {
-                    *self = Self::Never;
-                }
-                allow
+                *self = Self::new_first(remaining.get().saturating_sub(1));
+                true
             }
         }
     }
