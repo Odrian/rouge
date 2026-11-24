@@ -1,15 +1,13 @@
 [package]
-name = "xtask"
+name = "tree_logic"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-readme = false
-publish = false
+publish.workspace = true
+
+[dependencies]
+rand.workspace = true
 
 [lints]
 workspace = true
-
-[dependencies]
-anyhow.workspace = true
-clap = { workspace = true, features = ["derive"] }

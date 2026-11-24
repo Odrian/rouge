@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask"]
+members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -36,3 +36,4 @@ missing_panics_doc = "allow"
 [workspace.dependencies]
 anyhow = "1.0.104"
 clap = "4.5.60"
+rand = "0.10.4"
