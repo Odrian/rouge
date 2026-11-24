@@ -216,12 +216,9 @@ impl Context<'_> {
         match self.creature_playing.nodes[id.0].action {
             Action::None | Action::IsHeart { .. } => {}
             Action::Damage { amount } => {
-                let target = if self.is_player_turn {
-                    Some(self.enemy_creature.root)
-                } else {
-                    self.enemy_creature
-                        .find_random_heart(self.enemy_creature.root, rng)
-                };
+                let target = self
+                    .enemy_creature
+                    .find_random_heart(self.enemy_creature.root, rng);
 
                 if let Some(target) = target
                     && let Action::IsHeart { hp, .. } =

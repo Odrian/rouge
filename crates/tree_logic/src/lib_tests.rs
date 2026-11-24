@@ -120,6 +120,41 @@ fn healing_continues_after_enemy_dies_and_fills_nearest_heart_first() {
 }
 
 #[test]
+fn player_attacks_hearts_below_a_non_heart_root() {
+    for seed in 0..16 {
+        let mut world = World {
+            player: CreatureTree {
+                root: NodeId(0),
+                nodes: vec![
+                    node(Action::new_full_heart(10), &[1]),
+                    node(Action::new_damage(3), &[]),
+                ],
+            },
+            enemy: CreatureTree {
+                root: NodeId(0),
+                nodes: vec![
+                    node(Action::None, &[1, 2]),
+                    node(Action::new_full_heart(3), &[]),
+                    node(Action::new_full_heart(3), &[]),
+                ],
+            },
+            next_turn_is_player: true,
+        };
+        let mut rng = StdRng::seed_from_u64(seed);
+
+        world.turn_with_rng(&mut rng);
+        let hearts = [hp(&world.enemy, 1), hp(&world.enemy, 2)];
+        assert!(hearts == [0, 3] || hearts == [3, 0]);
+        assert_eq!(world.outcome(), None);
+
+        world.turn_with_rng(&mut rng);
+        world.turn_with_rng(&mut rng);
+        assert_eq!([hp(&world.enemy, 1), hp(&world.enemy, 2)], [0, 0]);
+        assert_eq!(world.outcome(), Some(Outcome::PlayerWon));
+    }
+}
+
+#[test]
 fn destroying_one_monster_stops_only_its_attack() {
     let mut world = World {
         player: CreatureTree {
@@ -143,7 +178,7 @@ fn destroying_one_monster_stops_only_its_attack() {
     world.turn_with_rng(&mut rng);
     assert_eq!(hp(&world.player, 0), 5);
 
-    // Simulate destruction of the first monster; player targeting is root-only for now.
+    // Destroy this specific monster to check that its sibling still attacks.
     world.enemy.nodes[1].action = Action::IsHeart { hp: 0, max_hp: 10 };
     assert_eq!(world.outcome(), None);
 
