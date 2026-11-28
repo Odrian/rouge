@@ -1,7 +1,7 @@
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId};
 
-const CARD_SIZE: Vec2 = Vec2::new(190.0, 96.0);
+const CARD_SIZE: Vec2 = Vec2::new(156.0, 132.0);
 const GAP: Vec2 = Vec2::new(20.0, 60.0);
 const PADDING: f32 = 16.0;
 
@@ -49,7 +49,6 @@ pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32) {
                 paint_node(
                     painter,
                     node,
-                    NodeId(index),
                     screen_rect(layout.rects[index]),
                     layout.reachable[index],
                     zoom,
@@ -58,33 +57,20 @@ pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32) {
         });
 }
 
-fn paint_node(
-    painter: &egui::Painter,
-    node: &Node,
-    id: NodeId,
-    rect: Rect,
-    reachable: bool,
-    zoom: f32,
-) {
-    let color = match node.action {
-        Action::IsHeart { hp: 0, .. } => Color32::from_rgb(160, 75, 75),
-        Action::IsHeart { .. } => Color32::from_rgb(110, 200, 145),
-        Action::Damage { .. } => Color32::from_rgb(240, 155, 100),
-        Action::HealSelf { .. } => Color32::from_rgb(110, 180, 235),
-        Action::None => Color32::from_rgb(190, 160, 220),
+fn paint_node(painter: &egui::Painter, node: &Node, rect: Rect, reachable: bool, zoom: f32) {
+    let fill = match node.action {
+        Action::IsHeart { hp: 0, .. } => Color32::from_rgb(83, 43, 48),
+        Action::IsHeart { .. } => Color32::from_rgb(44, 83, 64),
+        Action::Damage { .. } => Color32::from_rgb(102, 62, 38),
+        Action::HealSelf { .. } => Color32::from_rgb(42, 67, 100),
+        Action::None => Color32::from_rgb(68, 57, 86),
     };
-    let color = if reachable {
-        color
+    let (fill, text_color) = if reachable {
+        (fill, Color32::from_rgb(236, 238, 241))
     } else {
-        color.gamma_multiply(0.45)
+        (fill.gamma_multiply(0.30), Color32::from_gray(145))
     };
-    painter.rect_filled(rect, 6.0, Color32::from_rgb(28, 32, 40));
-    painter.rect_stroke(
-        rect,
-        6.0,
-        Stroke::new(1.5 * zoom, color),
-        StrokeKind::Inside,
-    );
+    painter.rect_filled(rect, 8.0 * zoom, fill);
 
     let action = match node.action {
         Action::IsHeart { hp, max_hp } => format!("Сердце: {hp} / {max_hp}"),
@@ -100,17 +86,24 @@ fn paint_node(
         Continuation::Shuffle => "shuffle".into(),
     };
 
-    let center = rect.center().x;
-    for (text, offset, font_size) in [
-        (action, 44.0_f32, 17.0),
-        (continuation, 74.0, 13.0),
+    for (text, position, font_size) in [
+        (action, rect.center(), 17.0),
+        (
+            continuation,
+            rect.center_bottom() - egui::vec2(0.0, 20.0 * zoom),
+            13.0,
+        ),
     ] {
+        if text.is_empty() {
+            continue;
+        }
+
         painter.text(
-            Pos2::new(center, offset.mul_add(zoom, rect.top())),
+            position,
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(font_size * zoom),
-            color,
+            text_color,
         );
     }
 }
