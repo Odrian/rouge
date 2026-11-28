@@ -10,6 +10,15 @@ pub struct Node {
     pub children: Vec<NodeId>,
 }
 
+impl Node {
+    /// Whether the next visit will enter this node's children, ignoring its ancestors.
+    /// This does not execute the action or consume continuation counters.
+    #[must_use]
+    pub fn will_visit_children(&self) -> bool {
+        !matches!(self.action, Action::IsHeart { hp: 0, .. }) && self.continuation.does_pass()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Action {
     IsHeart { hp: u32, max_hp: u32 },
@@ -52,7 +61,15 @@ impl Continuation {
             None => Self::Never,
         }
     }
-    fn allow_children(&mut self) -> bool {
+    fn does_pass(&self) -> bool {
+        match self {
+            Self::Always | Self::Shuffle => true,
+            Self::Never => false,
+            Self::After { .. } => false,
+            Self::First { .. } => true,
+        }
+    }
+    fn try_to_pass(&mut self) -> bool {
         match self {
             Self::Always | Self::Shuffle => true,
             Self::Never => false,
@@ -192,7 +209,7 @@ impl Context<'_> {
 
                 let node = &mut self.creature_playing.nodes[id.0];
                 if matches!(node.action, Action::IsHeart { hp: 0, .. })
-                    || !node.continuation.allow_children()
+                    || !node.continuation.try_to_pass()
                 {
                     stack.pop();
                     continue;

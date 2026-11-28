@@ -37,3 +37,5 @@ missing_panics_doc = "allow"
 anyhow = "1.0.104"
 clap = "4.5.60"
 rand = "0.10.4"
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+tree_logic = { path = "crates/tree_logic" }
