@@ -195,17 +195,41 @@ fn row(
     font: &FontId,
     color: Color32,
 ) -> (egui::Response, Vec<Edit>) {
+    let buffers: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| {
+            if matches!(part, Part::Number(..)) {
+                let id = ui.scope_id().with(("number", index));
+                ui.ctx().data_mut(|data| data.get_temp::<String>(id))
+            } else {
+                None
+            }
+        })
+        .collect();
     let galleys: Vec<_> = parts
         .iter()
-        .map(|part| {
+        .zip(&buffers)
+        .map(|(part, buffer)| {
             let text = match part {
                 Part::Text(text) => (*text).into(),
-                Part::Number(_, value, _) => value.to_string(),
+                Part::Number(_, value, _) => buffer.clone().unwrap_or_else(|| value.to_string()),
             };
             ui.painter().layout_no_wrap(text, font.clone(), color)
         })
         .collect();
-    let width: f32 = galleys.iter().map(|galley| galley.size().x).sum();
+    let widths: Vec<_> = galleys
+        .iter()
+        .zip(&buffers)
+        .map(|(galley, buffer)| {
+            if buffer.is_some() {
+                galley.size().x.max(font.size) + 4.0
+            } else {
+                galley.size().x
+            }
+        })
+        .collect();
+    let width: f32 = widths.iter().sum();
     let mut x = rect.center().x - width / 2.0;
     let label_rect = if width == 0.0 {
         rect
@@ -220,18 +244,21 @@ fn row(
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut edits = Vec::new();
 
-    for (index, (part, galley)) in parts.iter().zip(galleys).enumerate() {
-        let size = galley.size();
+    for (index, ((part, galley), buffer)) in parts.iter().zip(galleys).zip(buffers).enumerate() {
+        let size = egui::vec2(widths[index], galley.size().y.max(font.size));
         let position = egui::pos2(x, rect.center().y - size.y / 2.0);
         let text_rect = Rect::from_min_size(position, size);
         x += size.x;
 
         if let Part::Number(field, value, max) = *part {
             let id = ui.scope_id().with(("number", index));
-            let buffer = ui.ctx().data_mut(|data| data.get_temp::<String>(id));
             if let Some(mut buffer) = buffer {
-                let response = ui.put(
-                    text_rect,
+                let mut input_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(text_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                let response = input_ui.add(
                     egui::TextEdit::singleline(&mut buffer)
                         .id(id)
                         .font(font.clone())
@@ -239,8 +266,11 @@ fn row(
                         .frame(egui::Frame::NONE)
                         .margin(0)
                         .desired_width(text_rect.width())
-                        .clip_text(true),
+                        .clip_text(false),
                 );
+                if response.changed() {
+                    ui.ctx().request_repaint();
+                }
                 let cancel = ui.input(|input| input.key_pressed(egui::Key::Escape));
                 let commit =
                     response.lost_focus() || ui.input(|input| input.key_pressed(egui::Key::Enter));
