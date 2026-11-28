@@ -45,19 +45,27 @@ fn death_depends_on_potential_reachability() {
 fn last_first_traversal_finishes_before_death_is_checked() {
     let mut root = node(Action::None, &[1]);
     root.continuation = Continuation::new_first(1);
-    let mut world = World {
-        player: CreatureTree {
+    let mut world = World::new(
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![root, heart(5, &[2]), node(Action::new_damage(3), &[])],
         },
-        enemy: CreatureTree {
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![node(Action::new_full_heart(10), &[])],
         },
-        next_turn_is_player: true,
-    };
+    );
 
-    world.turn_with_rng(&mut StdRng::seed_from_u64(1));
+    let mut rng = StdRng::seed_from_u64(1);
+    let step = world.step_with_rng(&mut rng).expect("root visit");
+    assert_eq!(step.node, NodeId(0));
+    assert!(!step.turn_finished);
+    assert_eq!(world.outcome(), None);
+    assert_eq!(world.next_step_path(), [NodeId(0), NodeId(1)]);
+    assert_eq!(hp(&world.enemy, 0), 10);
+
+    // Completing a partially traversed turn must not restart the consumed First.
+    world.turn_with_rng(&mut rng);
 
     assert_eq!(hp(&world.enemy, 0), 7);
     assert!(matches!(
@@ -71,8 +79,8 @@ fn last_first_traversal_finishes_before_death_is_checked() {
 fn delayed_attack_starts_after_two_own_turns() {
     let mut gate = node(Action::None, &[2]);
     gate.continuation = Continuation::new_after(2);
-    let mut world = World {
-        player: CreatureTree {
+    let mut world = World::new(
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![
                 node(Action::new_full_heart(10), &[1]),
@@ -80,12 +88,11 @@ fn delayed_attack_starts_after_two_own_turns() {
                 node(Action::new_damage(3), &[]),
             ],
         },
-        enemy: CreatureTree {
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![node(Action::new_full_heart(10), &[])],
         },
-        next_turn_is_player: true,
-    };
+    );
     let mut rng = StdRng::seed_from_u64(1);
 
     for expected_hp in [10, 10, 7, 4] {
@@ -97,8 +104,8 @@ fn delayed_attack_starts_after_two_own_turns() {
 
 #[test]
 fn healing_continues_after_enemy_dies_and_fills_nearest_heart_first() {
-    let mut world = World {
-        player: CreatureTree {
+    let mut world = World::new(
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![
                 heart(2, &[1]),
@@ -107,13 +114,27 @@ fn healing_continues_after_enemy_dies_and_fills_nearest_heart_first() {
                 node(Action::new_heal(5), &[]),
             ],
         },
-        enemy: CreatureTree {
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![heart(3, &[])],
         },
-        next_turn_is_player: true,
-    };
-    world.turn_with_rng(&mut StdRng::seed_from_u64(1));
+    );
+    let mut rng = StdRng::seed_from_u64(1);
+    for id in [0, 1, 2] {
+        let step = world.step_with_rng(&mut rng).expect("node visit");
+        assert_eq!(step.node, NodeId(id));
+        assert!(!step.turn_finished);
+        assert_eq!(world.outcome(), None);
+    }
+    assert_eq!(hp(&world.enemy, 0), 0);
+    assert_eq!(hp(&world.player, 0), 2);
+    assert_eq!(hp(&world.player, 1), 8);
+
+    // One step applies the entire heal, including overflow to the next ancestor.
+    let step = world.step_with_rng(&mut rng).expect("healing visit");
+    assert_eq!(step.path, [NodeId(0), NodeId(1), NodeId(3)]);
+    assert!(step.turn_finished);
+    assert!(world.step_with_rng(&mut rng).is_none());
     assert_eq!(hp(&world.player, 1), 10);
     assert_eq!(hp(&world.player, 0), 5);
     assert_eq!(world.outcome(), Some(Outcome::PlayerWon));
@@ -122,15 +143,15 @@ fn healing_continues_after_enemy_dies_and_fills_nearest_heart_first() {
 #[test]
 fn player_attacks_hearts_below_a_non_heart_root() {
     for seed in 0..16 {
-        let mut world = World {
-            player: CreatureTree {
+        let mut world = World::new(
+            CreatureTree {
                 root: NodeId(0),
                 nodes: vec![
                     node(Action::new_full_heart(10), &[1]),
                     node(Action::new_damage(3), &[]),
                 ],
             },
-            enemy: CreatureTree {
+            CreatureTree {
                 root: NodeId(0),
                 nodes: vec![
                     node(Action::None, &[1, 2]),
@@ -138,8 +159,7 @@ fn player_attacks_hearts_below_a_non_heart_root() {
                     node(Action::new_full_heart(3), &[]),
                 ],
             },
-            next_turn_is_player: true,
-        };
+        );
         let mut rng = StdRng::seed_from_u64(seed);
 
         world.turn_with_rng(&mut rng);
@@ -156,12 +176,12 @@ fn player_attacks_hearts_below_a_non_heart_root() {
 
 #[test]
 fn destroying_one_monster_stops_only_its_attack() {
-    let mut world = World {
-        player: CreatureTree {
+    let mut world = World::new(
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![node(Action::new_full_heart(10), &[])],
         },
-        enemy: CreatureTree {
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![
                 node(Action::None, &[1, 3]),
@@ -171,8 +191,8 @@ fn destroying_one_monster_stops_only_its_attack() {
                 node(Action::new_damage(3), &[]),
             ],
         },
-        next_turn_is_player: false,
-    };
+    );
+    world.next_turn_is_player = false;
     let mut rng = StdRng::seed_from_u64(1);
 
     world.turn_with_rng(&mut rng);
@@ -186,4 +206,86 @@ fn destroying_one_monster_stops_only_its_attack() {
     world.turn_with_rng(&mut rng);
     assert_eq!(hp(&world.player, 0), 2);
     assert_eq!(world.outcome(), None);
+}
+
+#[test]
+fn shuffle_finishes_with_the_last_child_without_an_extra_step() {
+    let mut root = heart(5, &[1, 2]);
+    root.continuation = Continuation::Shuffle;
+    let mut world = World::new(
+        CreatureTree {
+            root: NodeId(0),
+            nodes: vec![
+                root,
+                node(Action::new_damage(3), &[]),
+                node(Action::new_heal(1), &[]),
+            ],
+        },
+        CreatureTree {
+            root: NodeId(0),
+            nodes: vec![heart(10, &[])],
+        },
+    );
+    let mut rng = StdRng::seed_from_u64(1);
+    for id in [0, 1] {
+        let step = world.step_with_rng(&mut rng).expect("visit");
+        assert_eq!(step.node, NodeId(id));
+        assert!(!step.turn_finished);
+        assert_eq!(world.player.nodes[0].children, [NodeId(1), NodeId(2)]);
+        assert_eq!(hp(&world.player, 0), 5);
+    }
+    assert_eq!(hp(&world.enemy, 0), 7);
+
+    let step = world.step_with_rng(&mut rng).expect("heal");
+    assert_eq!(step.node, NodeId(2));
+    assert!(step.turn_finished);
+    assert_eq!(hp(&world.player, 0), 6);
+    assert!(!world.next_turn_is_player);
+    assert_eq!(world.next_step_path(), [NodeId(0)]);
+
+    let step = world.step_with_rng(&mut rng).expect("enemy root");
+    assert!(!step.is_player_turn);
+    assert_eq!(step.node, NodeId(0));
+}
+
+#[test]
+fn preview_skips_a_blocked_branch_even_when_its_delay_just_expired() {
+    let mut gate = node(Action::None, &[2]);
+    gate.continuation = Continuation::new_after(1);
+    let mut world = World::new(
+        CreatureTree {
+            root: NodeId(0),
+            nodes: vec![
+                heart(10, &[1, 3]),
+                gate,
+                node(Action::new_damage(9), &[]),
+                node(Action::new_damage(3), &[]),
+            ],
+        },
+        CreatureTree {
+            root: NodeId(0),
+            nodes: vec![heart(3, &[])],
+        },
+    );
+    let mut rng = StdRng::seed_from_u64(1);
+    assert_eq!(world.next_step_path(), [NodeId(0)]);
+    let _ = world.step_with_rng(&mut rng).expect("root");
+
+    for _ in 0..3 {
+        assert_eq!(world.next_step_path(), [NodeId(0), NodeId(1)]);
+    }
+    let step = world.step_with_rng(&mut rng).expect("gate");
+    assert_eq!(step.node, NodeId(1));
+    assert!(matches!(
+        world.player.nodes[1].continuation,
+        Continuation::Always
+    ));
+    assert_eq!(world.next_step_path(), [NodeId(0), NodeId(3)]);
+    assert_eq!(hp(&world.enemy, 0), 3);
+
+    let step = world.step_with_rng(&mut rng).expect("attack");
+    assert_eq!(step.node, NodeId(3));
+    assert!(step.turn_finished);
+    assert!(world.next_step_path().is_empty());
+    assert_eq!(world.outcome(), Some(Outcome::PlayerWon));
 }

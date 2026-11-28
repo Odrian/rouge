@@ -2,8 +2,8 @@ use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId, World};
 
 // Keep the first scenario in code; no editor or separate file format is needed yet.
 pub fn world() -> World {
-    World {
-        player: CreatureTree {
+    World::new(
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![
                 node(Action::new_full_heart(30), Continuation::Always, &[1, 2, 4]),
@@ -14,7 +14,7 @@ pub fn world() -> World {
                 node(Action::new_heal(3), Continuation::Always, &[]),
             ],
         },
-        enemy: CreatureTree {
+        CreatureTree {
             root: NodeId(0),
             nodes: vec![
                 node(Action::None, Continuation::Shuffle, &[1, 3]),
@@ -26,8 +26,7 @@ pub fn world() -> World {
                 node(Action::new_heal(2), Continuation::Always, &[]),
             ],
         },
-        next_turn_is_player: true,
-    }
+    )
 }
 
 fn node(action: Action, continuation: Continuation, children: &[usize]) -> Node {

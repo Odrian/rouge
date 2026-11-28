@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId};
 
 const CARD_SIZE: Vec2 = Vec2::new(156.0, 132.0);
@@ -11,8 +11,11 @@ struct Layout {
     size: Vec2,
 }
 
-pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32) {
-    let layout = layout(tree);
+pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32, next_path: &[NodeId]) {
+    let mut layout = layout(tree);
+    for node in next_path {
+        layout.reachable[node.0] = true;
+    }
     egui::ScrollArea::both()
         .id_salt(id)
         .auto_shrink([false, false])
@@ -33,7 +36,12 @@ pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32) {
                 let parent = screen_rect(layout.rects[index]);
                 for child in &node.children {
                     let child_rect = screen_rect(layout.rects[child.0]);
-                    let color = if layout.reachable[child.0] {
+                    let on_path = next_path
+                        .windows(2)
+                        .any(|pair| pair == [NodeId(index), *child]);
+                    let color = if on_path {
+                        Color32::from_rgb(255, 220, 120)
+                    } else if layout.reachable[child.0] {
                         Color32::from_rgb(120, 150, 180)
                     } else {
                         Color32::from_gray(65)
@@ -53,6 +61,14 @@ pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32) {
                     layout.reachable[index],
                     zoom,
                 );
+                if next_path.last() == Some(&NodeId(index)) {
+                    painter.rect_stroke(
+                        screen_rect(layout.rects[index]).expand(3.0 * zoom),
+                        10.0 * zoom,
+                        Stroke::new(2.5 * zoom, Color32::from_rgb(255, 220, 120)),
+                        StrokeKind::Outside,
+                    );
+                }
             }
         });
 }

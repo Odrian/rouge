@@ -138,15 +138,38 @@ pub enum Outcome {
     PlayerLost,
 }
 
+#[derive(Debug)]
+pub struct Step {
+    pub is_player_turn: bool,
+    pub node: NodeId,
+    pub path: Vec<NodeId>,
+    pub turn_finished: bool,
+}
+
 pub struct World {
     pub player: CreatureTree,
     pub enemy: CreatureTree,
     pub next_turn_is_player: bool,
+    stack: Vec<Frame>,
 }
 
 impl World {
     #[must_use]
+    pub fn new(player: CreatureTree, enemy: CreatureTree) -> Self {
+        Self {
+            player,
+            enemy,
+            next_turn_is_player: true,
+            stack: Vec::new(),
+        }
+    }
+
+    #[must_use]
     pub fn outcome(&self) -> Option<Outcome> {
+        if !self.stack.is_empty() {
+            return None;
+        }
+
         if self.player.is_dead() {
             Some(Outcome::PlayerLost)
         } else if self.enemy.is_dead() {
@@ -156,10 +179,51 @@ impl World {
         }
     }
 
-    /// The supplied generator allows reproducible battles.
-    pub fn turn_with_rng(&mut self, rng: &mut impl Rng) {
+    /// Path to the node that the next step will execute; empty after the battle ends.
+    /// Reading the preview does not execute nodes, consume counters, or use randomness.
+    #[must_use]
+    pub fn next_step_path(&self) -> Vec<NodeId> {
         if self.outcome().is_some() {
-            return;
+            return Vec::new();
+        }
+        let tree = if self.next_turn_is_player {
+            &self.player
+        } else {
+            &self.enemy
+        };
+        let mut path: Vec<_> = self.stack.iter().map(|frame| frame.node).collect();
+        if let Some(frame) = self.stack.last() {
+            if frame.entered {
+                path.push(tree.nodes[frame.node.0].children[frame.next_child]);
+            }
+        } else {
+            path.push(tree.root);
+        }
+        path
+    }
+
+    /// Complete the current turn, or execute one full turn if none is in progress.
+    pub fn turn_with_rng(&mut self, rng: &mut impl Rng) {
+        while let Some(step) = self.step_with_rng(rng) {
+            if step.turn_finished {
+                break;
+            }
+        }
+    }
+
+    /// Execute one complete node visit. The RNG must be retained
+    /// between calls for a reproducible battle. Outcome is deferred until the turn ends.
+    pub fn step_with_rng(&mut self, rng: &mut impl Rng) -> Option<Step> {
+        if self.stack.is_empty() {
+            if self.outcome().is_some() {
+                return None;
+            }
+            let root = if self.next_turn_is_player {
+                self.player.root
+            } else {
+                self.enemy.root
+            };
+            self.stack.push(Frame::new(root));
         }
 
         let (creature_playing, enemy_creature) = if self.next_turn_is_player {
@@ -167,17 +231,17 @@ impl World {
         } else {
             (&mut self.enemy, &mut self.player)
         };
-
-        let mut context = Context {
+        let step = Context {
             is_player_turn: self.next_turn_is_player,
             enemy_creature,
             creature_playing,
-        };
-        context.run_tree(rng);
+        }
+        .step_tree(&mut self.stack, rng)?;
 
-        if self.outcome().is_none() {
+        if step.turn_finished && self.outcome().is_none() {
             self.next_turn_is_player = !self.next_turn_is_player;
         }
+        Some(step)
     }
 }
 
@@ -196,37 +260,54 @@ impl Context<'_> {
         }
 
         let mut stack = vec![Frame::new(self.creature_playing.root)];
+        while self.step_tree(&mut stack, rng).is_some() {}
+    }
 
-        // First may become Never while its final traversal is still in progress.
-        // Current actions cannot kill the owner; check the outcome after traversal.
-        while !stack.is_empty() {
+    fn step_tree(&mut self, stack: &mut Vec<Frame>, rng: &mut impl Rng) -> Option<Step> {
+        while let Some(frame) = stack.last() {
+            let id = frame.node;
             let index = stack.len() - 1;
-            let id = stack[index].node;
 
-            if !stack[index].entered {
-                stack[index].entered = true;
-                self.execute_action(id, &stack, rng);
-
-                let node = &mut self.creature_playing.nodes[id.0];
-                if matches!(node.action, Action::IsHeart { hp: 0, .. })
-                    || !node.continuation.try_to_pass()
-                {
-                    stack.pop();
-                    continue;
-                }
-            }
-
-            let node = &mut self.creature_playing.nodes[id.0];
-            if let Some(&child) = node.children.get(stack[index].next_child) {
+            if frame.entered {
+                // Exhausted frames are removed after each visit.
+                let child = self.creature_playing.nodes[id.0].children[frame.next_child];
                 stack[index].next_child += 1;
                 stack.push(Frame::new(child));
-            } else {
+                continue;
+            }
+
+            let path = stack.iter().map(|frame| frame.node).collect();
+            stack[index].entered = true;
+            self.execute_action(id, stack, rng);
+
+            let node = &mut self.creature_playing.nodes[id.0];
+            if matches!(node.action, Action::IsHeart { hp: 0, .. })
+                || !node.continuation.try_to_pass()
+            {
+                stack.pop();
+            }
+
+            // A consumed First is now Never, but its already-admitted children must still run.
+            // Only stack progress, not the mutated continuation, decides when a frame ends.
+            while let Some(frame) = stack.last() {
+                let node = &mut self.creature_playing.nodes[frame.node.0];
+                if !frame.entered || frame.next_child < node.children.len() {
+                    break;
+                }
                 if matches!(node.continuation, Continuation::Shuffle) {
                     node.children.shuffle(rng);
                 }
                 stack.pop();
             }
+
+            return Some(Step {
+                is_player_turn: self.is_player_turn,
+                node: id,
+                path,
+                turn_finished: stack.is_empty(),
+            });
         }
+        None
     }
 
     fn execute_action(&mut self, id: NodeId, stack: &[Frame], rng: &mut impl Rng) {

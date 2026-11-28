@@ -47,8 +47,23 @@ impl Viewer {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.set_width(580.0);
+        ui.set_width(652.0);
         ui.horizontal(|ui| {
+            if ui
+                .add_enabled_ui(self.world.outcome().is_none(), |ui| {
+                    ui.add_sized([64.0, 26.0], egui::Button::new("Step"))
+                })
+                .inner
+                .clicked()
+            {
+                if let Some(step) = self.world.step_with_rng(&mut self.rng)
+                    && step.turn_finished
+                {
+                    self.turns += 1;
+                }
+                ui.ctx().request_repaint();
+            }
+
             let turn_label = match self.world.outcome() {
                 Some(_) => "end".into(),
                 None if self.world.next_turn_is_player => {
@@ -105,13 +120,34 @@ impl eframe::App for Viewer {
                 egui::Frame::popup(ui.style()).show(ui, |ui| self.controls(ui));
             });
 
+        let next_path = self.world.next_step_path();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
                 ui.add_space(controls.response.rect.height() * 2.0);
                 ui.columns(2, |columns| {
-                    tree_view::show(&mut columns[0], "player", &self.world.player, self.zoom);
-                    tree_view::show(&mut columns[1], "enemy", &self.world.enemy, self.zoom);
+                    tree_view::show(
+                        &mut columns[0],
+                        "player",
+                        &self.world.player,
+                        self.zoom,
+                        if self.world.next_turn_is_player {
+                            &next_path
+                        } else {
+                            &[]
+                        },
+                    );
+                    tree_view::show(
+                        &mut columns[1],
+                        "enemy",
+                        &self.world.enemy,
+                        self.zoom,
+                        if self.world.next_turn_is_player {
+                            &[]
+                        } else {
+                            &next_path
+                        },
+                    );
                 });
             });
 
