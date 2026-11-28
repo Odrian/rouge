@@ -40,7 +40,6 @@ struct Viewer {
     rng: StdRng,
     seed: u64,
     turns: u64,
-    zoom: f32,
     next_auto_step_at: Option<Instant>,
 }
 
@@ -55,7 +54,6 @@ impl Viewer {
             rng: StdRng::seed_from_u64(seed),
             seed,
             turns: 0,
-            zoom: 1.0,
             next_auto_step_at: None,
         }
     }
@@ -76,10 +74,8 @@ impl Viewer {
         } else {
             (&mut self.world.enemy, &mut self.initial_enemy)
         };
-        for edit in edits {
-            node_editor::apply(current, edit);
-            node_editor::apply(initial, edit);
-        }
+        node_editor::apply(current, edits);
+        node_editor::apply(initial, edits);
     }
 
     fn step(&mut self) {
@@ -114,7 +110,7 @@ impl Viewer {
 
     fn controls(&mut self, ui: &mut egui::Ui) -> Option<BattleCommand> {
         let mut command = None;
-        ui.set_width(652.0);
+        ui.set_width(406.0);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled_ui(
@@ -163,12 +159,6 @@ impl Viewer {
                 self.seed = rand::random_range(0..=99);
                 self.reset();
             }
-
-            ui.add(
-                egui::Slider::new(&mut self.zoom, 0.4..=1.5)
-                    .fixed_decimals(2)
-                    .text("Масштаб"),
-            );
         });
         command
     }
@@ -207,7 +197,6 @@ impl eframe::App for Viewer {
                         &mut columns[0],
                         "player",
                         &self.world.player,
-                        self.zoom,
                         if self.world.next_turn_is_player {
                             &next_path
                         } else {
@@ -219,7 +208,6 @@ impl eframe::App for Viewer {
                         &mut columns[1],
                         "enemy",
                         &self.world.enemy,
-                        self.zoom,
                         if self.world.next_turn_is_player {
                             &[]
                         } else {

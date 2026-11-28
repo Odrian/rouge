@@ -93,6 +93,50 @@ pub struct CreatureTree {
 }
 
 impl CreatureTree {
+    /// Deletes the selected branches, including descendants blocked by continuations.
+    /// The tree root is never deleted; repeated and overlapping selections are supported.
+    ///
+    /// Compacts `nodes` and remaps the root and child links. Previously stored `NodeId`s
+    /// may become invalid. When editing a tree in a `World`, only call between turns.
+    pub fn delete_branches(&mut self, roots: &[NodeId]) {
+        let mut removed = vec![false; self.nodes.len()];
+        let mut stack: Vec<_> = roots
+            .iter()
+            .copied()
+            .filter(|id| *id != self.root)
+            .collect();
+        while let Some(id) = stack.pop() {
+            if removed[id.0] {
+                continue;
+            }
+            removed[id.0] = true;
+            stack.extend_from_slice(&self.nodes[id.0].children);
+        }
+
+        let mut remap = vec![None; self.nodes.len()];
+        let mut next = 0;
+        for (index, removed) in removed.into_iter().enumerate() {
+            if !removed {
+                remap[index] = Some(NodeId(next));
+                next += 1;
+            }
+        }
+        self.root = remap[self.root.0].expect("root cannot be deleted");
+        self.nodes = core::mem::take(&mut self.nodes)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, mut node)| {
+                remap[index]?;
+                node.children = node
+                    .children
+                    .into_iter()
+                    .filter_map(|id| remap[id.0])
+                    .collect();
+                Some(node)
+            })
+            .collect();
+    }
+
     fn is_dead(&self) -> bool {
         self.find_heart(self.root).is_none()
     }

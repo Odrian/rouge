@@ -14,53 +14,62 @@ pub enum Edit {
     Continuation(NodeId, Continuation),
     Number(NodeId, Number, u32),
     AddChild(NodeId),
+    Delete(NodeId),
 }
 
-pub fn apply(tree: &mut CreatureTree, edit: &Edit) {
-    match *edit {
-        Edit::Action(id, action) => tree.nodes[id.0].action = action,
-        Edit::Continuation(id, continuation) => tree.nodes[id.0].continuation = continuation,
-        Edit::Number(id, field, value) => {
-            let node = &mut tree.nodes[id.0];
-            match field {
-                Number::Hp => {
-                    if let Action::IsHeart { hp, max_hp } = &mut node.action {
-                        *hp = value.min(*max_hp);
+pub fn apply(tree: &mut CreatureTree, edits: &[Edit]) {
+    let mut deleted = Vec::new();
+    for edit in edits {
+        match *edit {
+            Edit::Delete(id) => deleted.push(id),
+            Edit::Action(id, action) => tree.nodes[id.0].action = action,
+            Edit::Continuation(id, continuation) => tree.nodes[id.0].continuation = continuation,
+            Edit::Number(id, field, value) => {
+                let node = &mut tree.nodes[id.0];
+                match field {
+                    Number::Hp => {
+                        if let Action::IsHeart { hp, max_hp } = &mut node.action {
+                            *hp = value.min(*max_hp);
+                        }
                     }
+                    Number::MaxHp => {
+                        if let Action::IsHeart { hp, max_hp } = &mut node.action {
+                            *max_hp = value;
+                            *hp = (*hp).min(value);
+                        }
+                    }
+                    Number::Amount => {
+                        if let Action::Damage { amount } | Action::HealSelf { amount } =
+                            &mut node.action
+                        {
+                            *amount = value;
+                        }
+                    }
+                    Number::Remaining => match node.continuation {
+                        Continuation::After { .. } => {
+                            node.continuation = Continuation::new_after(value);
+                        }
+                        Continuation::First { .. } => {
+                            node.continuation = Continuation::new_first(value);
+                        }
+                        _ => {}
+                    },
                 }
-                Number::MaxHp => {
-                    if let Action::IsHeart { hp, max_hp } = &mut node.action {
-                        *max_hp = value;
-                        *hp = (*hp).min(value);
-                    }
-                }
-                Number::Amount => {
-                    if let Action::Damage { amount } | Action::HealSelf { amount } =
-                        &mut node.action
-                    {
-                        *amount = value;
-                    }
-                }
-                Number::Remaining => match node.continuation {
-                    Continuation::After { .. } => {
-                        node.continuation = Continuation::new_after(value);
-                    }
-                    Continuation::First { .. } => {
-                        node.continuation = Continuation::new_first(value);
-                    }
-                    _ => {}
-                },
+            }
+            Edit::AddChild(parent) => {
+                let id = NodeId(tree.nodes.len());
+                tree.nodes.push(Node {
+                    action: Action::None,
+                    continuation: Continuation::Always,
+                    children: Vec::new(),
+                });
+                tree.nodes[parent.0].children.push(id);
             }
         }
-        Edit::AddChild(parent) => {
-            let id = NodeId(tree.nodes.len());
-            tree.nodes.push(Node {
-                action: Action::None,
-                continuation: Continuation::Always,
-                children: Vec::new(),
-            });
-            tree.nodes[parent.0].children.push(id);
-        }
+    }
+    // Finish all edits using the old IDs before compacting the node array.
+    if !deleted.is_empty() {
+        tree.delete_branches(&deleted);
     }
 }
 
@@ -71,14 +80,39 @@ pub fn show(
     rect: Rect,
     zoom: f32,
     color: Color32,
+    removable: bool,
 ) -> Vec<Edit> {
+    ui.spacing_mut().item_spacing *= zoom;
+    ui.spacing_mut().button_padding *= zoom;
+    ui.spacing_mut().interact_size *= zoom;
+
     let mut edits = Vec::new();
     let plus = Rect::from_min_size(
         rect.right_top() + egui::vec2(-28.0, 4.0) * zoom,
         egui::vec2(24.0, 22.0) * zoom,
     );
-    if ui.put(plus, egui::Button::new("+").frame(false)).clicked() {
+    if ui
+        .put(
+            plus,
+            egui::Button::new(egui::RichText::new("+").size(13.0 * zoom)).frame(false),
+        )
+        .clicked()
+    {
         edits.push(Edit::AddChild(id));
+    }
+
+    if removable {
+        let delete = plus.translate(egui::vec2(-20.0 * zoom, 0.0));
+        if ui
+            .put(
+                delete,
+                egui::Button::new(egui::RichText::new("×").size(13.0 * zoom)).frame(false),
+            )
+            .on_hover_text("Удалить ветку")
+            .clicked()
+        {
+            edits.push(Edit::Delete(id));
+        }
     }
 
     let action_parts = match node.action {

@@ -21,6 +21,37 @@ fn hp(tree: &CreatureTree, index: usize) -> u32 {
 }
 
 #[test]
+fn deleting_branches_removes_blocked_descendants_and_preserves_surviving_links() {
+    let mut blocked = node(Action::None, &[0]);
+    blocked.continuation = Continuation::Never;
+    let mut tree = CreatureTree {
+        root: NodeId(4),
+        nodes: vec![
+            node(Action::new_damage(99), &[]),
+            heart(1, &[]),
+            blocked,
+            heart(7, &[]),
+            node(Action::None, &[2, 3, 1]),
+        ],
+    };
+
+    // Root deletion is ignored; overlapping and repeated branches are removed once.
+    tree.delete_branches(&[NodeId(4), NodeId(2), NodeId(0), NodeId(2)]);
+    assert_eq!(tree.nodes.len(), 3);
+    assert_eq!(tree.root, NodeId(2));
+    assert_eq!(tree.nodes[2].children, [NodeId(1), NodeId(0)]);
+    assert_eq!(hp(&tree, 0), 1);
+    assert_eq!(hp(&tree, 1), 7);
+    assert!(!tree.is_dead());
+
+    tree.delete_branches(&[NodeId(0), NodeId(1)]);
+    assert_eq!(tree.nodes.len(), 1);
+    assert_eq!(tree.root, NodeId(0));
+    assert!(tree.nodes[0].children.is_empty());
+    assert!(tree.is_dead());
+}
+
+#[test]
 fn death_depends_on_potential_reachability() {
     let mut tree = CreatureTree {
         root: NodeId(0),

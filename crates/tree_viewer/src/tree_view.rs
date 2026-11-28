@@ -16,7 +16,6 @@ pub fn show(
     ui: &mut egui::Ui,
     id: &str,
     tree: &CreatureTree,
-    zoom: f32,
     next_path: &[NodeId],
     editable: bool,
 ) -> Vec<Edit> {
@@ -25,74 +24,81 @@ pub fn show(
     for node in next_path {
         layout.reachable[node.0] = true;
     }
-    egui::ScrollArea::both()
-        .id_salt(id)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let scaled_size = layout.size * zoom;
-            let size = scaled_size.max(ui.available_size());
-            let (canvas, _) = ui.allocate_exact_size(size, Sense::hover());
-            let origin = canvas.min + egui::vec2((size.x - scaled_size.x) / 2.0, 0.0);
-            let screen_rect = |rect: Rect| {
-                Rect::from_min_max(
-                    origin + rect.min.to_vec2() * zoom,
-                    origin + rect.max.to_vec2() * zoom,
-                )
+    let size = ui.available_size().max(Vec2::ZERO);
+    let zoom = (size.x / layout.size.x)
+        .min(size.y / layout.size.y)
+        .min(1.0);
+    let (canvas, _) = ui.allocate_exact_size(size, Sense::hover());
+    if zoom <= 0.0 {
+        return edits;
+    }
+    let scaled_size = layout.size * zoom;
+    let origin = canvas.min + egui::vec2((size.x - scaled_size.x) / 2.0, 0.0);
+    let screen_rect = |rect: Rect| {
+        Rect::from_min_max(
+            origin + rect.min.to_vec2() * zoom,
+            origin + rect.max.to_vec2() * zoom,
+        )
+    };
+    let painter = ui.painter().clone();
+
+    for (index, node) in tree.nodes.iter().enumerate() {
+        let parent = screen_rect(layout.rects[index]);
+        for child in &node.children {
+            let child_rect = screen_rect(layout.rects[child.0]);
+            let on_path = next_path
+                .windows(2)
+                .any(|pair| pair == [NodeId(index), *child]);
+            let color = if on_path {
+                Color32::from_rgb(255, 220, 120)
+            } else if layout.reachable[child.0] {
+                Color32::from_rgb(120, 150, 180)
+            } else {
+                Color32::from_gray(65)
             };
-            let painter = ui.painter().clone();
+            painter.line_segment(
+                [parent.center_bottom(), child_rect.center_top()],
+                Stroke::new(2.0 * zoom, color),
+            );
+        }
+    }
 
-            for (index, node) in tree.nodes.iter().enumerate() {
-                let parent = screen_rect(layout.rects[index]);
-                for child in &node.children {
-                    let child_rect = screen_rect(layout.rects[child.0]);
-                    let on_path = next_path
-                        .windows(2)
-                        .any(|pair| pair == [NodeId(index), *child]);
-                    let color = if on_path {
-                        Color32::from_rgb(255, 220, 120)
-                    } else if layout.reachable[child.0] {
-                        Color32::from_rgb(120, 150, 180)
-                    } else {
-                        Color32::from_gray(65)
-                    };
-                    painter.line_segment(
-                        [parent.center_bottom(), child_rect.center_top()],
-                        Stroke::new(2.0 * zoom, color),
-                    );
-                }
-            }
-
-            for (index, node) in tree.nodes.iter().enumerate() {
-                let text_color = paint_node(
-                    &painter,
-                    node,
-                    screen_rect(layout.rects[index]),
-                    layout.reachable[index],
-                    zoom,
-                    editable,
-                );
-                if editable {
-                    ui.push_id((id, index), |ui| {
-                        edits.extend(node_editor::show(
-                            ui,
-                            node,
-                            NodeId(index),
-                            screen_rect(layout.rects[index]),
-                            zoom,
-                            text_color,
-                        ));
-                    });
-                }
-                if next_path.last() == Some(&NodeId(index)) {
-                    painter.rect_stroke(
-                        screen_rect(layout.rects[index]).expand(3.0 * zoom),
-                        10.0 * zoom,
-                        Stroke::new(2.5 * zoom, Color32::from_rgb(255, 220, 120)),
-                        StrokeKind::Outside,
-                    );
-                }
-            }
-        });
+    for (index, node) in tree.nodes.iter().enumerate() {
+        let text_color = paint_node(
+            &painter,
+            node,
+            screen_rect(layout.rects[index]),
+            layout.reachable[index],
+            zoom,
+            editable,
+        );
+        if editable {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt((id, index))
+                    .max_rect(screen_rect(layout.rects[index])),
+                |ui| {
+                    edits.extend(node_editor::show(
+                        ui,
+                        node,
+                        NodeId(index),
+                        screen_rect(layout.rects[index]),
+                        zoom,
+                        text_color,
+                        NodeId(index) != tree.root,
+                    ));
+                },
+            );
+        }
+        if next_path.last() == Some(&NodeId(index)) {
+            painter.rect_stroke(
+                screen_rect(layout.rects[index]).expand(3.0 * zoom),
+                10.0 * zoom,
+                Stroke::new(2.5 * zoom, Color32::from_rgb(255, 220, 120)),
+                StrokeKind::Outside,
+            );
+        }
+    }
     edits
 }
 
