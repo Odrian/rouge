@@ -1,3 +1,4 @@
+use crate::node_editor::{self, Edit};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId};
 
@@ -11,7 +12,15 @@ struct Layout {
     size: Vec2,
 }
 
-pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32, next_path: &[NodeId]) {
+pub fn show(
+    ui: &mut egui::Ui,
+    id: &str,
+    tree: &CreatureTree,
+    zoom: f32,
+    next_path: &[NodeId],
+    editable: bool,
+) -> Vec<Edit> {
+    let mut edits = Vec::new();
     let mut layout = layout(tree);
     for node in next_path {
         layout.reachable[node.0] = true;
@@ -30,7 +39,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32, next_pa
                     origin + rect.max.to_vec2() * zoom,
                 )
             };
-            let painter = ui.painter();
+            let painter = ui.painter().clone();
 
             for (index, node) in tree.nodes.iter().enumerate() {
                 let parent = screen_rect(layout.rects[index]);
@@ -54,13 +63,26 @@ pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32, next_pa
             }
 
             for (index, node) in tree.nodes.iter().enumerate() {
-                paint_node(
-                    painter,
+                let text_color = paint_node(
+                    &painter,
                     node,
                     screen_rect(layout.rects[index]),
                     layout.reachable[index],
                     zoom,
+                    editable,
                 );
+                if editable {
+                    ui.push_id((id, index), |ui| {
+                        edits.extend(node_editor::show(
+                            ui,
+                            node,
+                            NodeId(index),
+                            screen_rect(layout.rects[index]),
+                            zoom,
+                            text_color,
+                        ));
+                    });
+                }
                 if next_path.last() == Some(&NodeId(index)) {
                     painter.rect_stroke(
                         screen_rect(layout.rects[index]).expand(3.0 * zoom),
@@ -71,9 +93,17 @@ pub fn show(ui: &mut egui::Ui, id: &str, tree: &CreatureTree, zoom: f32, next_pa
                 }
             }
         });
+    edits
 }
 
-fn paint_node(painter: &egui::Painter, node: &Node, rect: Rect, reachable: bool, zoom: f32) {
+fn paint_node(
+    painter: &egui::Painter,
+    node: &Node,
+    rect: Rect,
+    reachable: bool,
+    zoom: f32,
+    editable: bool,
+) -> Color32 {
     let fill = match node.action {
         Action::IsHeart { hp: 0, .. } => Color32::from_rgb(83, 43, 48),
         Action::IsHeart { .. } => Color32::from_rgb(44, 83, 64),
@@ -87,6 +117,9 @@ fn paint_node(painter: &egui::Painter, node: &Node, rect: Rect, reachable: bool,
         (fill.gamma_multiply(0.30), Color32::from_gray(145))
     };
     painter.rect_filled(rect, 8.0 * zoom, fill);
+    if editable {
+        return text_color;
+    }
 
     let action = match node.action {
         Action::IsHeart { hp, max_hp } => format!("HP: {hp} / {max_hp}"),
@@ -122,6 +155,7 @@ fn paint_node(painter: &egui::Painter, node: &Node, rect: Rect, reachable: bool,
             text_color,
         );
     }
+    text_color
 }
 
 fn layout(tree: &CreatureTree) -> Layout {

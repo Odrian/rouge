@@ -4,6 +4,7 @@ use rand::{Rng, seq::SliceRandom as _};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeId(pub usize);
 
+#[derive(Clone)]
 pub struct Node {
     pub action: Action,
     pub continuation: Continuation,
@@ -85,6 +86,7 @@ impl Continuation {
     }
 }
 
+#[derive(Clone)]
 pub struct CreatureTree {
     pub root: NodeId,
     pub nodes: Vec<Node>,
@@ -177,6 +179,11 @@ impl World {
         } else {
             None
         }
+    }
+
+    #[must_use]
+    pub fn turn_in_progress(&self) -> bool {
+        !self.stack.is_empty()
     }
 
     /// Path to the node that the next step will execute; empty after the battle ends.

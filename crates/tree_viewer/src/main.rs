@@ -1,4 +1,5 @@
 mod demo;
+mod node_editor;
 mod tree_view;
 
 #[cfg(test)]
@@ -8,7 +9,7 @@ use core::time::Duration;
 use eframe::egui;
 use rand::{SeedableRng as _, rngs::StdRng};
 use std::time::Instant;
-use tree_logic::{Outcome, World};
+use tree_logic::{CreatureTree, Outcome, World};
 
 const STEP_DELAY: Duration = Duration::from_millis(200);
 
@@ -27,8 +28,15 @@ fn main() -> eframe::Result {
     )
 }
 
+enum BattleCommand {
+    Step,
+    PlayTurn,
+}
+
 struct Viewer {
     world: World,
+    initial_player: CreatureTree,
+    initial_enemy: CreatureTree,
     rng: StdRng,
     seed: u64,
     turns: u64,
@@ -39,8 +47,11 @@ struct Viewer {
 impl Viewer {
     fn new() -> Self {
         let seed = 1;
+        let world = demo::world();
         Self {
-            world: demo::world(),
+            initial_player: world.player.clone(),
+            initial_enemy: world.enemy.clone(),
+            world,
             rng: StdRng::seed_from_u64(seed),
             seed,
             turns: 0,
@@ -50,10 +61,25 @@ impl Viewer {
     }
 
     fn reset(&mut self) {
-        self.world = demo::world();
+        self.world = World::new(self.initial_player.clone(), self.initial_enemy.clone());
         self.rng = StdRng::seed_from_u64(self.seed);
         self.turns = 0;
         self.next_auto_step_at = None;
+    }
+
+    fn apply_edits(&mut self, player: bool, edits: &[node_editor::Edit]) {
+        if self.world.turn_in_progress() || self.next_auto_step_at.is_some() {
+            return;
+        }
+        let (current, initial) = if player {
+            (&mut self.world.player, &mut self.initial_player)
+        } else {
+            (&mut self.world.enemy, &mut self.initial_enemy)
+        };
+        for edit in edits {
+            node_editor::apply(current, edit);
+            node_editor::apply(initial, edit);
+        }
     }
 
     fn step(&mut self) {
@@ -86,7 +112,8 @@ impl Viewer {
         }
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui) {
+    fn controls(&mut self, ui: &mut egui::Ui) -> Option<BattleCommand> {
+        let mut command = None;
         ui.set_width(652.0);
         ui.horizontal(|ui| {
             if ui
@@ -97,8 +124,7 @@ impl Viewer {
                 .inner
                 .clicked()
             {
-                self.step();
-                ui.ctx().request_repaint();
+                command = Some(BattleCommand::Step);
             }
 
             let turn_label = match self.world.outcome() {
@@ -116,7 +142,7 @@ impl Viewer {
                 .inner
                 .clicked()
             {
-                self.play_turn(Instant::now());
+                command = Some(BattleCommand::PlayTurn);
             }
 
             if ui
@@ -144,6 +170,7 @@ impl Viewer {
                     .text("Масштаб"),
             );
         });
+        command
     }
 }
 
@@ -157,7 +184,9 @@ impl eframe::App for Viewer {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 12.0))
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| self.controls(ui));
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| self.controls(ui))
+                    .inner
             });
 
         if let Some(deadline) = self.next_auto_step_at {
@@ -166,12 +195,15 @@ impl eframe::App for Viewer {
         }
 
         let next_path = self.world.next_step_path();
+        let editable = !self.world.turn_in_progress() && self.next_auto_step_at.is_none();
+        let mut player_edits = Vec::new();
+        let mut enemy_edits = Vec::new();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
                 ui.add_space(controls.response.rect.height() * 2.0);
                 ui.columns(2, |columns| {
-                    tree_view::show(
+                    player_edits = tree_view::show(
                         &mut columns[0],
                         "player",
                         &self.world.player,
@@ -181,8 +213,9 @@ impl eframe::App for Viewer {
                         } else {
                             &[]
                         },
+                        editable,
                     );
-                    tree_view::show(
+                    enemy_edits = tree_view::show(
                         &mut columns[1],
                         "enemy",
                         &self.world.enemy,
@@ -192,9 +225,25 @@ impl eframe::App for Viewer {
                         } else {
                             &next_path
                         },
+                        editable,
                     );
                 });
             });
+
+        if !player_edits.is_empty() || !enemy_edits.is_empty() {
+            self.apply_edits(true, &player_edits);
+            self.apply_edits(false, &enemy_edits);
+            ui.ctx().request_repaint();
+        }
+
+        // Commit inline numeric edits before starting a turn on the same click.
+        if let Some(command) = controls.inner {
+            match command {
+                BattleCommand::Step => self.step(),
+                BattleCommand::PlayTurn => self.play_turn(Instant::now()),
+            }
+            ui.ctx().request_repaint();
+        }
 
         if let Some(outcome) = self.world.outcome() {
             let text = match outcome {

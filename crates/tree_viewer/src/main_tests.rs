@@ -75,3 +75,79 @@ fn reset_cancels_pending_playback() {
     assert_eq!(viewer.turns, 0);
     assert!(viewer.next_auto_step_at.is_none());
 }
+
+#[test]
+fn edits_survive_reset_without_saving_combat_damage_or_consumed_counters() {
+    use node_editor::{Edit, Number};
+    let mut viewer = Viewer::new();
+    viewer.apply_edits(
+        true,
+        &[Edit::Continuation(NodeId(0), Continuation::new_first(3))],
+    );
+    let initial_hp = hp(&viewer.world.player);
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    let damaged_hp = hp(&viewer.world.player);
+    assert!(damaged_hp < initial_hp);
+
+    let player_child = NodeId(viewer.world.player.nodes.len());
+    let enemy_child = NodeId(viewer.world.enemy.nodes.len());
+    viewer.apply_edits(
+        true,
+        &[
+            Edit::AddChild(NodeId(0)),
+            Edit::Action(player_child, Action::new_damage(1)),
+            Edit::Number(player_child, Number::Amount, 17),
+        ],
+    );
+    viewer.apply_edits(
+        false,
+        &[
+            Edit::AddChild(NodeId(0)),
+            Edit::Action(enemy_child, Action::new_heal(2)),
+        ],
+    );
+    assert_eq!(hp(&viewer.world.player), damaged_hp);
+    assert!(
+        matches!(viewer.world.player.nodes[0].continuation, Continuation::First { remaining } if remaining.get() == 2)
+    );
+
+    viewer.seed = 42;
+    viewer.reset();
+    assert_eq!(hp(&viewer.world.player), initial_hp);
+    assert!(
+        matches!(viewer.world.player.nodes[0].continuation, Continuation::First { remaining } if remaining.get() == 3)
+    );
+    assert!(
+        viewer.world.player.nodes[0]
+            .children
+            .contains(&player_child)
+    );
+    assert!(viewer.world.enemy.nodes[0].children.contains(&enemy_child));
+    assert!(matches!(
+        viewer.world.player.nodes[player_child.0].action,
+        Action::Damage { amount: 17 }
+    ));
+    assert!(matches!(
+        viewer.world.enemy.nodes[enemy_child.0].action,
+        Action::HealSelf { amount: 2 }
+    ));
+}
+
+#[test]
+fn editing_is_blocked_during_partial_turns_and_scheduled_playback() {
+    use node_editor::Edit;
+    let mut viewer = Viewer::new();
+    let count = viewer.world.player.nodes.len();
+    viewer.step();
+    viewer.apply_edits(true, &[Edit::AddChild(NodeId(0))]);
+    assert_eq!(viewer.world.player.nodes.len(), count);
+    assert_eq!(viewer.initial_player.nodes.len(), count);
+
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    viewer.apply_edits(true, &[Edit::AddChild(NodeId(0))]);
+    assert_eq!(viewer.world.player.nodes.len(), count + 1);
+    viewer.play_turn(Instant::now());
+    viewer.apply_edits(true, &[Edit::AddChild(NodeId(0))]);
+    assert_eq!(viewer.world.player.nodes.len(), count + 1);
+}
