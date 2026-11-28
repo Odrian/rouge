@@ -73,16 +73,16 @@ fn paint_node(painter: &egui::Painter, node: &Node, rect: Rect, reachable: bool,
     painter.rect_filled(rect, 8.0 * zoom, fill);
 
     let action = match node.action {
-        Action::IsHeart { hp, max_hp } => format!("Сердце: {hp} / {max_hp}"),
-        Action::Damage { amount } => format!("Урон: {amount}"),
-        Action::HealSelf { amount } => format!("Лечение: {amount}"),
+        Action::IsHeart { hp, max_hp } => format!("HP: {hp} / {max_hp}"),
+        Action::Damage { amount } => format!("Attack: {amount}"),
+        Action::HealSelf { amount } => format!("Heal: {amount}"),
         Action::None => "".into(),
     };
     let continuation = match node.continuation {
         Continuation::Always => "".into(),
         Continuation::Never => "Лист".into(),
-        Continuation::After { remaining } => format!("Ждёт: {remaining}"),
-        Continuation::First { remaining } => format!("Осталось: {remaining}"),
+        Continuation::After { remaining } => format!("Wait: {remaining}"),
+        Continuation::First { remaining } => format!("Passes: {remaining}"),
         Continuation::Shuffle => "shuffle".into(),
     };
 

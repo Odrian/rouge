@@ -14,7 +14,7 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native(
-        "Tree battle — тестовый стенд",
+        "BackpackTree battles",
         options,
         Box::new(|_| Ok(Box::new(Viewer::new()))),
     )
@@ -36,7 +36,7 @@ impl Viewer {
             rng: StdRng::seed_from_u64(seed),
             seed,
             turns: 0,
-            zoom: 0.85,
+            zoom: 1.0,
         }
     }
 
@@ -47,48 +47,60 @@ impl Viewer {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui) {
+        ui.set_width(580.0);
         ui.horizontal(|ui| {
             let turn_label = match self.world.outcome() {
-                Some(Outcome::PlayerWon) => "Победа".into(),
-                Some(Outcome::PlayerLost) => "Поражение".into(),
-                None if self.world.next_turn_is_player => format!("Ход {}: игрок", self.turns + 1),
-                None => format!("Ход {}: противники", self.turns + 1),
+                Some(_) => "end".into(),
+                None if self.world.next_turn_is_player => {
+                    format!("Turn {}: player", self.turns + 1)
+                }
+                None => format!("Turn {}: enemy", self.turns + 1),
             };
             if ui
-                .add_enabled(
-                    self.world.outcome().is_none(),
-                    egui::Button::new(turn_label),
-                )
+                .add_enabled_ui(self.world.outcome().is_none(), |ui| {
+                    ui.add_sized([170.0, 26.0], egui::Button::new(turn_label).truncate())
+                })
+                .inner
                 .clicked()
             {
                 self.world.turn_with_rng(&mut self.rng);
                 self.turns += 1;
             }
 
-            if ui.button("Сброс").clicked() {
+            if ui
+                .add_sized([64.0, 26.0], egui::Button::new("Сброс"))
+                .clicked()
+            {
                 self.reset();
             }
 
             if ui
-                .button(format!("Seed: {}", self.seed))
-                .on_hover_text("Выбрать случайный seed от 0 до 99 и начать бой заново.")
+                .add_sized(
+                    [84.0, 26.0],
+                    egui::Button::new(format!("Seed: {}", self.seed)),
+                )
+                .on_hover_text("Select random seed from [0, 99] and restart")
                 .clicked()
             {
                 self.seed = rand::random_range(0..=99);
                 self.reset();
             }
 
-            ui.add(egui::Slider::new(&mut self.zoom, 0.4..=1.5).text("Масштаб"));
+            ui.add(
+                egui::Slider::new(&mut self.zoom, 0.4..=1.5)
+                    .fixed_decimals(2)
+                    .text("Масштаб"),
+            );
         });
     }
 }
 
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::Area::new(egui::Id::unique("controls"))
+        let controls = egui::Area::new(egui::Id::unique("controls"))
             .fade_in(false)
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 12.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| self.controls(ui));
             });
@@ -96,10 +108,30 @@ impl eframe::App for Viewer {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
+                ui.add_space(controls.response.rect.height() * 2.0);
                 ui.columns(2, |columns| {
                     tree_view::show(&mut columns[0], "player", &self.world.player, self.zoom);
                     tree_view::show(&mut columns[1], "enemy", &self.world.enemy, self.zoom);
                 });
             });
+
+        if let Some(outcome) = self.world.outcome() {
+            let text = match outcome {
+                Outcome::PlayerWon => "Player won",
+                Outcome::PlayerLost => "Enemy won",
+            };
+            ui.ctx()
+                .layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::unique("battle_result"),
+                ))
+                .text(
+                    ui.ctx().content_rect().center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(64.0),
+                    egui::Color32::from_white_alpha(128),
+                );
+        }
     }
 }
