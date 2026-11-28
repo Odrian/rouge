@@ -1,10 +1,13 @@
+pub mod storage;
+
 use core::num::NonZeroU32;
 use rand::{Rng, seq::SliceRandom as _};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeId(pub usize);
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Node {
     pub action: Action,
     pub continuation: Continuation,
@@ -20,7 +23,7 @@ impl Node {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Action {
     IsHeart { hp: u32, max_hp: u32 },
     None,
@@ -40,7 +43,7 @@ impl Action {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Continuation {
     Always,
     Never,
@@ -86,7 +89,7 @@ impl Continuation {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct CreatureTree {
     pub root: NodeId,
     pub nodes: Vec<Node>,

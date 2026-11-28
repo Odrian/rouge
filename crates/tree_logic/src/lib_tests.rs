@@ -21,6 +21,147 @@ fn hp(tree: &CreatureTree, index: usize) -> u32 {
 }
 
 #[test]
+fn tree_files_preserve_combat_state_and_overwrite_after_branch_deletion() {
+    let name = format!(
+        "test-roundtrip-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    );
+    let path = storage::saved_trees_dir()
+        .expect("storage directory")
+        .join(format!("{name}.json"));
+    let mut tree = CreatureTree {
+        root: NodeId(2),
+        nodes: vec![
+            node(Action::new_damage(99), &[]),
+            node(Action::new_heal(3), &[]),
+            heart(6, &[4, 1, 3, 5, 6, 7]),
+            node(Action::None, &[0]),
+            node(Action::new_damage(2), &[]),
+            node(Action::None, &[]),
+            heart(0, &[]),
+            node(Action::None, &[]),
+        ],
+    };
+    tree.nodes[1].continuation = Continuation::new_first(2);
+    tree.nodes[2].continuation = Continuation::Shuffle;
+    tree.nodes[3].continuation = Continuation::Never;
+    tree.nodes[4].continuation = Continuation::new_after(2);
+    tree.nodes[7].continuation = Continuation::new_first(1);
+
+    storage::save_tree(&name, &tree).expect("save tree and create directory");
+    assert!(path.is_file());
+    let loaded = storage::load_tree(&name).expect("load tree");
+    assert_eq!(
+        serde_json::to_value(&tree).expect("tree JSON"),
+        serde_json::to_value(&loaded).expect("loaded JSON")
+    );
+
+    let enemy = CreatureTree {
+        root: NodeId(0),
+        nodes: vec![node(Action::new_full_heart(100), &[])],
+    };
+    let mut original = World::new(tree, enemy.clone());
+    let mut restored = World::new(loaded, enemy);
+    original.turn_with_rng(&mut StdRng::seed_from_u64(42));
+    restored.turn_with_rng(&mut StdRng::seed_from_u64(42));
+    assert_eq!(hp(&restored.enemy, 0), 98);
+    assert_eq!(hp(&restored.player, 2), 9);
+    assert_eq!(
+        serde_json::to_value(&original.player).expect("original state"),
+        serde_json::to_value(&restored.player).expect("restored state")
+    );
+
+    restored.player.delete_branches(&[NodeId(3)]);
+    storage::save_tree(&name, &restored.player).expect("overwrite tree");
+    let loaded = storage::load_tree(&name).expect("load overwritten tree");
+    assert_eq!(loaded.nodes.len(), 6);
+    assert_eq!(loaded.root, NodeId(1));
+    assert_eq!(
+        serde_json::to_value(&restored.player).expect("saved state"),
+        serde_json::to_value(&loaded).expect("overwritten state")
+    );
+    std::fs::remove_file(path).expect("remove test file");
+}
+
+#[test]
+fn tree_storage_reports_file_errors_and_rejects_paths_as_names() {
+    use std::{fs, io::ErrorKind};
+    let executable = std::env::current_exe().expect("test executable path");
+    assert_eq!(
+        storage::saved_trees_dir().expect("storage directory"),
+        executable
+            .parent()
+            .expect("executable directory")
+            .join("saved_trees")
+    );
+
+    let directory = storage::saved_trees_dir().expect("storage directory");
+    let name = format!(
+        "test-errors-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    );
+    let path = directory.join(format!("{name}.json"));
+    let tree = CreatureTree {
+        root: NodeId(0),
+        nodes: vec![heart(5, &[])],
+    };
+    assert_eq!(
+        storage::load_tree(&name)
+            .err()
+            .expect("missing file error")
+            .kind(),
+        ErrorKind::NotFound
+    );
+    assert!(!path.exists());
+    for name in [
+        "",
+        " ",
+        ".",
+        "..",
+        "../escape",
+        "nested/tree",
+        "/absolute",
+        "nested\\tree",
+        "C:escape",
+        "bad\0name",
+    ] {
+        assert_eq!(
+            storage::save_tree(name, &tree)
+                .expect_err("invalid name")
+                .kind(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            storage::load_tree(name).err().expect("invalid name").kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+    assert!(!path.exists());
+
+    fs::create_dir_all(&directory).expect("create test directory");
+    for invalid_json in [
+        "{",
+        r#"{"root":0,"nodes":[{"action":"None","continuation":{"After":{"remaining":0}},"children":[]}]}"#,
+    ] {
+        fs::write(&path, invalid_json).expect("write invalid file");
+        assert_eq!(
+            storage::load_tree(&name)
+                .err()
+                .expect("invalid tree data")
+                .kind(),
+            ErrorKind::InvalidData
+        );
+    }
+    fs::remove_file(&path).expect("remove invalid file");
+    fs::create_dir(&path).expect("create conflicting directory");
+    assert!(storage::save_tree(&name, &tree).is_err());
+    assert!(path.is_dir());
+    fs::remove_dir(path).expect("remove test directory");
+}
+
+#[test]
 fn deleting_branches_removes_blocked_descendants_and_preserves_surviving_links() {
     let mut blocked = node(Action::None, &[0]);
     blocked.continuation = Continuation::Never;
