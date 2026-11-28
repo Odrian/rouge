@@ -1,9 +1,16 @@
 mod demo;
 mod tree_view;
 
+#[cfg(test)]
+mod main_tests;
+
+use core::time::Duration;
 use eframe::egui;
 use rand::{SeedableRng as _, rngs::StdRng};
+use std::time::Instant;
 use tree_logic::{Outcome, World};
+
+const STEP_DELAY: Duration = Duration::from_millis(200);
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -26,6 +33,7 @@ struct Viewer {
     seed: u64,
     turns: u64,
     zoom: f32,
+    next_auto_step_at: Option<Instant>,
 }
 
 impl Viewer {
@@ -37,6 +45,7 @@ impl Viewer {
             seed,
             turns: 0,
             zoom: 1.0,
+            next_auto_step_at: None,
         }
     }
 
@@ -44,23 +53,51 @@ impl Viewer {
         self.world = demo::world();
         self.rng = StdRng::seed_from_u64(self.seed);
         self.turns = 0;
+        self.next_auto_step_at = None;
+    }
+
+    fn step(&mut self) {
+        match self.world.step_with_rng(&mut self.rng) {
+            Some(step) => {
+                if step.turn_finished {
+                    self.turns += 1;
+                    self.next_auto_step_at = None;
+                }
+            }
+            None => self.next_auto_step_at = None,
+        }
+    }
+
+    fn play_turn(&mut self, now: Instant) {
+        if self.next_auto_step_at.is_none() && self.world.outcome().is_none() {
+            self.next_auto_step_at = Some(now + STEP_DELAY);
+        }
+    }
+
+    fn advance_playback(&mut self, now: Instant) {
+        if let Some(deadline) = self.next_auto_step_at
+            && now >= deadline
+        {
+            self.step();
+            // Never catch up with several steps in one frame: each node must be visible.
+            if self.next_auto_step_at.is_some() {
+                self.next_auto_step_at = Some(now + STEP_DELAY);
+            }
+        }
     }
 
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.set_width(652.0);
         ui.horizontal(|ui| {
             if ui
-                .add_enabled_ui(self.world.outcome().is_none(), |ui| {
-                    ui.add_sized([64.0, 26.0], egui::Button::new("Step"))
-                })
+                .add_enabled_ui(
+                    self.world.outcome().is_none() && self.next_auto_step_at.is_none(),
+                    |ui| ui.add_sized([64.0, 26.0], egui::Button::new("Step")),
+                )
                 .inner
                 .clicked()
             {
-                if let Some(step) = self.world.step_with_rng(&mut self.rng)
-                    && step.turn_finished
-                {
-                    self.turns += 1;
-                }
+                self.step();
                 ui.ctx().request_repaint();
             }
 
@@ -72,14 +109,14 @@ impl Viewer {
                 None => format!("Turn {}: enemy", self.turns + 1),
             };
             if ui
-                .add_enabled_ui(self.world.outcome().is_none(), |ui| {
-                    ui.add_sized([170.0, 26.0], egui::Button::new(turn_label).truncate())
-                })
+                .add_enabled_ui(
+                    self.world.outcome().is_none() && self.next_auto_step_at.is_none(),
+                    |ui| ui.add_sized([170.0, 26.0], egui::Button::new(turn_label).truncate()),
+                )
                 .inner
                 .clicked()
             {
-                self.world.turn_with_rng(&mut self.rng);
-                self.turns += 1;
+                self.play_turn(Instant::now());
             }
 
             if ui
@@ -112,6 +149,9 @@ impl Viewer {
 
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        self.advance_playback(now);
+
         let controls = egui::Area::new(egui::Id::unique("controls"))
             .fade_in(false)
             .order(egui::Order::Foreground)
@@ -119,6 +159,11 @@ impl eframe::App for Viewer {
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| self.controls(ui));
             });
+
+        if let Some(deadline) = self.next_auto_step_at {
+            ui.ctx()
+                .request_repaint_after(deadline.saturating_duration_since(Instant::now()));
+        }
 
         let next_path = self.world.next_step_path();
         egui::CentralPanel::default()

@@ -1,0 +1,77 @@
+use super::*;
+use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId};
+
+fn node(action: Action, children: &[usize]) -> Node {
+    Node {
+        action,
+        continuation: Continuation::Always,
+        children: children.iter().copied().map(NodeId).collect(),
+    }
+}
+
+fn hp(tree: &CreatureTree) -> u32 {
+    match tree.nodes[tree.root.0].action {
+        Action::IsHeart { hp, .. } => hp,
+        _ => panic!("expected a heart"),
+    }
+}
+
+#[test]
+fn playback_spaces_steps_and_stops_at_the_current_turn_boundary() {
+    let mut viewer = Viewer::new();
+    viewer.world = World::new(
+        CreatureTree {
+            root: NodeId(0),
+            nodes: vec![
+                node(Action::new_full_heart(10), &[1, 2]),
+                node(Action::new_damage(1), &[]),
+                node(Action::new_damage(1), &[]),
+            ],
+        },
+        CreatureTree {
+            root: NodeId(0),
+            nodes: vec![
+                node(Action::new_full_heart(10), &[1]),
+                node(Action::new_damage(4), &[]),
+            ],
+        },
+    );
+    viewer.step(); // Start the turn manually; autoplay must resume it, not restart it.
+    let start = Instant::now();
+    viewer.play_turn(start);
+    viewer.advance_playback(start + Duration::from_millis(100));
+    assert_eq!(hp(&viewer.world.enemy), 10);
+
+    // A stalled frame must not run all overdue actions at once.
+    viewer.advance_playback(start + Duration::from_secs(20));
+    assert_eq!(hp(&viewer.world.enemy), 9);
+    assert_eq!(viewer.turns, 0);
+    viewer.advance_playback(start + Duration::from_millis(20_100));
+    assert_eq!(hp(&viewer.world.enemy), 9);
+
+    viewer.advance_playback(start + Duration::from_secs(21));
+    assert_eq!(hp(&viewer.world.enemy), 8);
+    assert_eq!(viewer.turns, 1);
+    assert!(!viewer.world.next_turn_is_player);
+    assert!(viewer.next_auto_step_at.is_none());
+
+    viewer.advance_playback(start + Duration::from_secs(100));
+    assert_eq!(viewer.world.next_step_path(), [NodeId(0)]);
+    assert_eq!(hp(&viewer.world.player), 10);
+    assert_eq!(viewer.turns, 1);
+}
+
+#[test]
+fn reset_cancels_pending_playback() {
+    let mut viewer = Viewer::new();
+    viewer.step();
+    let start = Instant::now();
+    viewer.play_turn(start);
+    viewer.reset();
+
+    let next = viewer.world.next_step_path();
+    viewer.advance_playback(start + Duration::from_secs(100));
+    assert_eq!(viewer.world.next_step_path(), next);
+    assert_eq!(viewer.turns, 0);
+    assert!(viewer.next_auto_step_at.is_none());
+}
