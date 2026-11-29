@@ -9,24 +9,56 @@ mod main_tests;
 use core::time::Duration;
 use eframe::egui;
 use rand::{SeedableRng as _, rngs::StdRng};
-use std::time::Instant;
 use tree_logic::{CreatureTree, Outcome, World, storage};
+use web_time::Instant;
 
 const STEP_DELAY: Duration = Duration::from_millis(200);
 
-fn main() -> eframe::Result {
+/// Runs the desktop viewer with executable-relative file saves.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_desktop() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([800.0, 500.0]),
         ..Default::default()
     };
-
     eframe::run_native(
         "BackpackTree battles",
         options,
         Box::new(|_| Ok(Box::new(Viewer::new()))),
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::Viewer;
+    use eframe::{
+        wasm_bindgen::{self, JsCast as _, prelude::*},
+        web_sys,
+    };
+
+    #[wasm_bindgen(start)]
+    pub async fn start() -> Result<(), JsValue> {
+        let document = web_sys::window()
+            .and_then(|window| window.document())
+            .ok_or_else(|| JsValue::from_str("Browser document is unavailable"))?;
+        let canvas = document
+            .get_element_by_id("battle")
+            .ok_or_else(|| JsValue::from_str("Battle canvas is missing"))?
+            .dyn_into::<web_sys::HtmlCanvasElement>()?;
+        eframe::WebRunner::new()
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                Box::new(|_| Ok(Box::new(Viewer::new()))),
+            )
+            .await?;
+        if let Some(status) = document.get_element_by_id("status") {
+            status.remove();
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

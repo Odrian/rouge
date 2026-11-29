@@ -42,3 +42,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 tree_logic = { path = "crates/tree_logic" }
+web-time = "1.1.0"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = ["Window", "Storage"] }
+getrandom = { version = "0.4.3", features = ["wasm_js"] }

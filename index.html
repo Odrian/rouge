@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BackpackTree battles</title>
+  <link data-trunk rel="rust" href="crates/tree_viewer/Cargo.toml" data-cargo-no-default-features data-wasm-opt="0">
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1b1b1b; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #status { position: fixed; inset: 0; display: grid; place-items: center; color: #ddd; font: 18px sans-serif; }
+  </style>
+</head>
+<body>
+  <canvas id="battle"></canvas>
+  <div id="status">Loading…</div>
+  <script>
+    window.addEventListener("unhandledrejection", event => {
+      const status = document.getElementById("status");
+      if (status) status.textContent = "Could not start: " + event.reason;
+    });
+  </script>
+</body>
+</html>

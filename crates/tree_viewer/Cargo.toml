@@ -7,10 +7,27 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "tree_viewer"
+path = "src/main_desktop.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+desktop = []
+
 [dependencies]
 eframe.workspace = true
 rand.workspace = true
 tree_logic.workspace = true
+web-time.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures.workspace = true
+getrandom.workspace = true
 
 [lints]
 workspace = true
