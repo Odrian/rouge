@@ -91,6 +91,7 @@ impl Continuation {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CreatureTree {
+    pub name: String,
     pub root: NodeId,
     pub nodes: Vec<Node>,
 }

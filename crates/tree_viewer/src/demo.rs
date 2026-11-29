@@ -4,6 +4,7 @@ use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId, World};
 pub fn world() -> World {
     World::new(
         CreatureTree {
+            name: "Player".into(),
             root: NodeId(0),
             nodes: vec![
                 node(Action::new_full_heart(30), Continuation::Always, &[1, 2, 4]),
@@ -15,6 +16,7 @@ pub fn world() -> World {
             ],
         },
         CreatureTree {
+            name: "Enemy".into(),
             root: NodeId(0),
             nodes: vec![
                 node(Action::None, Continuation::Shuffle, &[1, 3]),

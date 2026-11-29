@@ -31,6 +31,7 @@ fn tree_files_preserve_combat_state_and_overwrite_after_branch_deletion() {
         .expect("storage directory")
         .join(format!("{name}.json"));
     let mut tree = CreatureTree {
+        name: name.clone(),
         root: NodeId(2),
         nodes: vec![
             node(Action::new_damage(99), &[]),
@@ -58,6 +59,7 @@ fn tree_files_preserve_combat_state_and_overwrite_after_branch_deletion() {
     );
 
     let enemy = CreatureTree {
+        name: "test".into(),
         root: NodeId(0),
         nodes: vec![node(Action::new_full_heart(100), &[])],
     };
@@ -103,7 +105,8 @@ fn tree_storage_reports_file_errors_and_rejects_paths_as_names() {
         rand::random::<u64>()
     );
     let path = directory.join(format!("{name}.json"));
-    let tree = CreatureTree {
+    let mut tree = CreatureTree {
+        name: name.clone(),
         root: NodeId(0),
         nodes: vec![heart(5, &[])],
     };
@@ -127,6 +130,7 @@ fn tree_storage_reports_file_errors_and_rejects_paths_as_names() {
         "C:escape",
         "bad\0name",
     ] {
+        tree.name = name.into();
         assert_eq!(
             storage::save_tree(name, &tree)
                 .expect_err("invalid name")
@@ -140,10 +144,18 @@ fn tree_storage_reports_file_errors_and_rejects_paths_as_names() {
     }
     assert!(!path.exists());
 
+    tree.name = name.clone();
     fs::create_dir_all(&directory).expect("create test directory");
+    let zero_counter = serde_json::json!({
+        "name": name,
+        "root": 0,
+        "nodes": [{"action": "None", "continuation": {"After": {"remaining": 0}}, "children": []}]
+    })
+    .to_string();
     for invalid_json in [
         "{",
-        r#"{"root":0,"nodes":[{"action":"None","continuation":{"After":{"remaining":0}},"children":[]}]}"#,
+        r#"{"root":0,"nodes":[{"action":"None","continuation":"Always","children":[]}]}"#,
+        &zero_counter,
     ] {
         fs::write(&path, invalid_json).expect("write invalid file");
         assert_eq!(
@@ -162,10 +174,66 @@ fn tree_storage_reports_file_errors_and_rejects_paths_as_names() {
 }
 
 #[test]
+fn tree_listing_keeps_invalid_saves_visible_and_name_mismatches_do_not_overwrite_files() {
+    use std::{fs, io::ErrorKind};
+    let directory = storage::saved_trees_dir().expect("storage directory");
+    let prefix = format!("test-list-{}-{}", std::process::id(), rand::random::<u64>());
+    let first = format!("{prefix}-a");
+    let invalid = format!("{prefix}-m");
+    let last = format!("{prefix}-z");
+    let mut tree = CreatureTree {
+        name: last.clone(),
+        root: NodeId(0),
+        nodes: vec![heart(5, &[])],
+    };
+    storage::save_tree(&last, &tree).expect("save last name first");
+    tree.name = first.clone();
+    storage::save_tree(&first, &tree).expect("save first name last");
+    let path = directory.join(format!("{first}.json"));
+    let original = fs::read(&path).expect("read original file");
+
+    tree.name = last.clone();
+    assert_eq!(
+        storage::save_tree(&first, &tree)
+            .expect_err("mismatched save name")
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(fs::read(&path).expect("read untouched file"), original);
+    fs::write(directory.join(format!("{invalid}.json")), &original)
+        .expect("write mismatched JSON name");
+    assert_eq!(
+        storage::load_tree(&invalid)
+            .err()
+            .expect("mismatched load name")
+            .kind(),
+        ErrorKind::InvalidData
+    );
+
+    let non_json = directory.join(format!("{prefix}.txt"));
+    let subdirectory = directory.join(format!("{prefix}-directory.json"));
+    fs::write(&non_json, "not a tree").expect("write unrelated file");
+    fs::create_dir(&subdirectory).expect("create unrelated directory");
+    let names: Vec<_> = storage::list_trees()
+        .expect("list tree files")
+        .into_iter()
+        .filter(|name| name.starts_with(&prefix))
+        .collect();
+    assert_eq!(names, [first.clone(), invalid.clone(), last.clone()]);
+
+    for name in [first, invalid, last] {
+        fs::remove_file(directory.join(format!("{name}.json"))).expect("remove tree file");
+    }
+    fs::remove_file(non_json).expect("remove unrelated file");
+    fs::remove_dir(subdirectory).expect("remove unrelated directory");
+}
+
+#[test]
 fn deleting_branches_removes_blocked_descendants_and_preserves_surviving_links() {
     let mut blocked = node(Action::None, &[0]);
     blocked.continuation = Continuation::Never;
     let mut tree = CreatureTree {
+        name: "test".into(),
         root: NodeId(4),
         nodes: vec![
             node(Action::new_damage(99), &[]),
@@ -195,6 +263,7 @@ fn deleting_branches_removes_blocked_descendants_and_preserves_surviving_links()
 #[test]
 fn death_depends_on_potential_reachability() {
     let mut tree = CreatureTree {
+        name: "test".into(),
         root: NodeId(0),
         nodes: vec![node(Action::None, &[1]), heart(5, &[])],
     };
@@ -219,10 +288,12 @@ fn last_first_traversal_finishes_before_death_is_checked() {
     root.continuation = Continuation::new_first(1);
     let mut world = World::new(
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![root, heart(5, &[2]), node(Action::new_damage(3), &[])],
         },
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![node(Action::new_full_heart(10), &[])],
         },
@@ -253,6 +324,7 @@ fn delayed_attack_starts_after_two_own_turns() {
     gate.continuation = Continuation::new_after(2);
     let mut world = World::new(
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![
                 node(Action::new_full_heart(10), &[1]),
@@ -261,6 +333,7 @@ fn delayed_attack_starts_after_two_own_turns() {
             ],
         },
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![node(Action::new_full_heart(10), &[])],
         },
@@ -278,6 +351,7 @@ fn delayed_attack_starts_after_two_own_turns() {
 fn healing_continues_after_enemy_dies_and_fills_nearest_heart_first() {
     let mut world = World::new(
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![
                 heart(2, &[1]),
@@ -287,6 +361,7 @@ fn healing_continues_after_enemy_dies_and_fills_nearest_heart_first() {
             ],
         },
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![heart(3, &[])],
         },
@@ -317,6 +392,7 @@ fn player_attacks_hearts_below_a_non_heart_root() {
     for seed in 0..16 {
         let mut world = World::new(
             CreatureTree {
+                name: "test".into(),
                 root: NodeId(0),
                 nodes: vec![
                     node(Action::new_full_heart(10), &[1]),
@@ -324,6 +400,7 @@ fn player_attacks_hearts_below_a_non_heart_root() {
                 ],
             },
             CreatureTree {
+                name: "test".into(),
                 root: NodeId(0),
                 nodes: vec![
                     node(Action::None, &[1, 2]),
@@ -350,10 +427,12 @@ fn player_attacks_hearts_below_a_non_heart_root() {
 fn destroying_one_monster_stops_only_its_attack() {
     let mut world = World::new(
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![node(Action::new_full_heart(10), &[])],
         },
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![
                 node(Action::None, &[1, 3]),
@@ -386,6 +465,7 @@ fn shuffle_finishes_with_the_last_child_without_an_extra_step() {
     root.continuation = Continuation::Shuffle;
     let mut world = World::new(
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![
                 root,
@@ -394,6 +474,7 @@ fn shuffle_finishes_with_the_last_child_without_an_extra_step() {
             ],
         },
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![heart(10, &[])],
         },
@@ -426,6 +507,7 @@ fn preview_skips_a_blocked_branch_even_when_its_delay_just_expired() {
     gate.continuation = Continuation::new_after(1);
     let mut world = World::new(
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![
                 heart(10, &[1, 3]),
@@ -435,6 +517,7 @@ fn preview_skips_a_blocked_branch_even_when_its_delay_just_expired() {
             ],
         },
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![heart(3, &[])],
         },

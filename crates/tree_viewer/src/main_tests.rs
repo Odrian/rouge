@@ -21,6 +21,7 @@ fn playback_spaces_steps_and_stops_at_the_current_turn_boundary() {
     let mut viewer = Viewer::new();
     viewer.world = World::new(
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![
                 node(Action::new_full_heart(10), &[1, 2]),
@@ -29,6 +30,7 @@ fn playback_spaces_steps_and_stops_at_the_current_turn_boundary() {
             ],
         },
         CreatureTree {
+            name: "test".into(),
             root: NodeId(0),
             nodes: vec![
                 node(Action::new_full_heart(10), &[1]),
@@ -156,6 +158,7 @@ fn editing_is_blocked_during_partial_turns_and_scheduled_playback() {
 fn deleting_branches_remaps_both_trees_and_survives_reset() {
     use node_editor::{Edit, Number};
     let tree = CreatureTree {
+        name: "test".into(),
         root: NodeId(5),
         nodes: vec![
             node(Action::new_damage(40), &[]),
