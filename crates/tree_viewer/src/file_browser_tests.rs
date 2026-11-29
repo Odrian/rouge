@@ -17,8 +17,8 @@ fn frame(
     ctx: &egui::Context,
     browser: &mut FileBrowser,
     events: Vec<egui::Event>,
-) -> (bool, Vec<egui::epaint::ClippedShape>) {
-    let mut close = false;
+) -> (Option<FileAction>, Vec<egui::epaint::ClippedShape>) {
+    let mut action = None;
     let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -29,17 +29,17 @@ fn frame(
             ..Default::default()
         },
         |ui| {
-            close = show(ui.ctx(), browser, &tree("current"));
+            action = show(ui.ctx(), browser, &tree("current"));
         },
     );
     output.textures_delta.clear();
-    (close, output.shapes)
+    (action, output.shapes)
 }
 
-fn click(ctx: &egui::Context, browser: &mut FileBrowser, pos: egui::Pos2) -> bool {
-    let mut close = false;
+fn click(ctx: &egui::Context, browser: &mut FileBrowser, pos: egui::Pos2) -> Option<FileAction> {
+    let mut action = None;
     for pressed in [true, false] {
-        (close, _) = frame(
+        (action, _) = frame(
             ctx,
             browser,
             vec![
@@ -53,7 +53,7 @@ fn click(ctx: &egui::Context, browser: &mut FileBrowser, pos: egui::Pos2) -> boo
             ],
         );
     }
-    close
+    action
 }
 
 fn text_position(shapes: &[egui::epaint::ClippedShape], name: &str) -> egui::Pos2 {
@@ -139,13 +139,17 @@ fn grid_selects_previews_resolves_new_name_conflicts_and_closes_outside() {
     let (_, shapes) = frame(&ctx, &mut browser, vec![]);
     let alpha = text_position(&shapes, "alpha");
     let broken = text_position(&shapes, "broken");
-    assert!(!click(&ctx, &mut browser, alpha + egui::vec2(0.0, 70.0)));
+    assert_eq!(
+        click(&ctx, &mut browser, text_position(&shapes, "Сохранить")),
+        Some(FileAction::Save("fresh".into()))
+    );
+    assert!(click(&ctx, &mut browser, alpha + egui::vec2(0.0, 70.0)).is_none());
     assert_eq!(browser.selected, Some(Selection::Tree(0)));
-    assert!(!click(&ctx, &mut browser, broken));
+    assert!(click(&ctx, &mut browser, broken).is_none());
     assert_eq!(browser.selected, Some(Selection::Tree(0)));
 
     let (_, shapes) = frame(&ctx, &mut browser, vec![]);
-    assert!(!click(&ctx, &mut browser, text_position(&shapes, "fresh")));
+    assert!(click(&ctx, &mut browser, text_position(&shapes, "fresh")).is_none());
     assert_eq!(browser.selected, Some(Selection::New));
     let _ = frame(
         &ctx,
@@ -173,7 +177,15 @@ fn grid_selects_previews_resolves_new_name_conflicts_and_closes_outside() {
         }],
     );
     assert_eq!(browser.selected, Some(Selection::Tree(0)));
-    assert!(click(&ctx, &mut browser, egui::pos2(1.0, 1.0)));
+    let (_, shapes) = frame(&ctx, &mut browser, vec![]);
+    assert_eq!(
+        click(&ctx, &mut browser, text_position(&shapes, "Сохранить")),
+        Some(FileAction::Save("alpha".into()))
+    );
+    assert_eq!(
+        click(&ctx, &mut browser, egui::pos2(1.0, 1.0)),
+        Some(FileAction::Close)
+    );
     assert_eq!(
         browser.entries[0].tree.as_ref().expect("preview").name,
         "alpha"
@@ -239,6 +251,7 @@ fn load_has_no_new_cell_and_empty_lists_are_displayed() {
     let _ = frame(&ctx, &mut browser, vec![]);
     let (_, shapes) = frame(&ctx, &mut browser, vec![]);
     let _ = text_position(&shapes, "Нет сохранённых деревьев");
+    assert!(click(&ctx, &mut browser, text_position(&shapes, "Загрузить")).is_none());
     assert!(!shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == "New")));
     assert_eq!(browser.selected, None);
 }

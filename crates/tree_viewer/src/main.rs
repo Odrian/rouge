@@ -10,7 +10,7 @@ use core::time::Duration;
 use eframe::egui;
 use rand::{SeedableRng as _, rngs::StdRng};
 use std::time::Instant;
-use tree_logic::{CreatureTree, Outcome, World};
+use tree_logic::{CreatureTree, Outcome, World, storage};
 
 const STEP_DELAY: Duration = Duration::from_millis(200);
 
@@ -87,6 +87,44 @@ impl Viewer {
         };
         node_editor::apply(current, edits);
         node_editor::apply(initial, edits);
+    }
+
+    fn apply_file_action(&mut self, action: file_browser::FileAction) {
+        let Some(browser) = &mut self.file_browser else {
+            return;
+        };
+        if action == file_browser::FileAction::Close {
+            self.file_browser = None;
+            return;
+        }
+        if self.world.turn_in_progress() || self.next_auto_step_at.is_some() {
+            browser.error = Some("Сохранение и загрузка доступны только между ходами".into());
+            return;
+        }
+        let (current, initial) = if browser.player {
+            (&mut self.world.player, &mut self.initial_player)
+        } else {
+            (&mut self.world.enemy, &mut self.initial_enemy)
+        };
+        let result = match action {
+            file_browser::FileAction::Save(name) => {
+                let mut saved = initial.clone();
+                saved.name = name;
+                storage::save_tree(&saved.name, &saved).map(|()| {
+                    current.name.clone_from(&saved.name);
+                    initial.name = saved.name;
+                })
+            }
+            file_browser::FileAction::Load(name) => storage::load_tree(&name).map(|loaded| {
+                *current = loaded.clone();
+                *initial = loaded;
+            }),
+            file_browser::FileAction::Close => unreachable!(),
+        };
+        match result {
+            Ok(()) => self.file_browser = None,
+            Err(error) => browser.error = Some(error.to_string()),
+        }
     }
 
     fn step(&mut self) {
@@ -376,8 +414,8 @@ impl eframe::App for Viewer {
             } else {
                 &self.initial_enemy
             };
-            if file_browser::show(ui.ctx(), browser, tree) {
-                self.file_browser = None;
+            if let Some(action) = file_browser::show(ui.ctx(), browser, tree) {
+                self.apply_file_action(action);
                 ui.ctx().request_repaint();
             }
         }

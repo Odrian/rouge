@@ -341,6 +341,199 @@ fn file_controls_are_blocked_during_partial_turns_and_autoplay() {
 }
 
 #[test]
+fn saving_overwrites_with_the_reset_configuration_without_resetting_combat() {
+    let name = format!(
+        "test-viewer-save-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    );
+    let mut viewer = Viewer::new();
+    viewer.apply_edits(
+        true,
+        &[node_editor::Edit::Continuation(
+            NodeId(0),
+            Continuation::new_first(3),
+        )],
+    );
+    let initial_hp = hp(&viewer.initial_player);
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    let damaged_hp = hp(&viewer.world.player);
+    assert!(damaged_hp < initial_hp);
+    let mut old_file = viewer.initial_player.clone();
+    old_file.name.clone_from(&name);
+    old_file.nodes[0].action = Action::new_full_heart(99);
+    storage::save_tree(&name, &old_file).expect("existing save");
+    viewer.file_browser = Some(file_browser::open(true, FileMode::Save, &name));
+    viewer.apply_file_action(file_browser::FileAction::Save(name.clone()));
+    assert!(viewer.file_browser.is_none());
+    assert_eq!(viewer.world.player.name, name);
+    assert_eq!(viewer.initial_player.name, name);
+    assert_eq!(hp(&viewer.world.player), damaged_hp);
+    assert!(
+        matches!(viewer.world.player.nodes[0].continuation, Continuation::First { remaining } if remaining.get() == 2)
+    );
+    let saved = storage::load_tree(&name).expect("saved configuration");
+    assert_eq!(hp(&saved), initial_hp);
+    assert!(
+        matches!(saved.nodes[0].continuation, Continuation::First { remaining } if remaining.get() == 3)
+    );
+    std::fs::remove_file(
+        storage::saved_trees_dir()
+            .expect("directory")
+            .join(format!("{name}.json")),
+    )
+    .expect("remove fixture");
+}
+
+#[test]
+fn loading_changes_only_the_selected_side_and_preserves_turn_and_rng() {
+    let name = format!(
+        "test-viewer-load-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    );
+    let mut loaded = CreatureTree {
+        name: name.clone(),
+        root: NodeId(0),
+        nodes: vec![node(Action::new_full_heart(77), &[])],
+    };
+    storage::save_tree(&name, &loaded).expect("save fixture");
+    for player in [true, false] {
+        let mut viewer = Viewer::new();
+        viewer.seed = 31;
+        viewer.reset();
+        viewer.world.turn_with_rng(&mut viewer.rng);
+        viewer.turns = 7;
+        let next_turn = viewer.world.next_turn_is_player;
+        let mut expected_rng = StdRng::seed_from_u64(viewer.seed);
+        demo::world().turn_with_rng(&mut expected_rng);
+        let opponent = if player {
+            &viewer.world.enemy
+        } else {
+            &viewer.world.player
+        };
+        let opponent_name = opponent.name.clone();
+        let hearts = |tree: &CreatureTree| {
+            tree.nodes
+                .iter()
+                .filter_map(|node| {
+                    if let Action::IsHeart { hp, max_hp } = node.action {
+                        Some((hp, max_hp))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let opponent_hp = hearts(opponent);
+        viewer.file_browser = Some(file_browser::open(player, FileMode::Load, &name));
+        // Read the file again on confirmation, rather than applying the cached preview.
+        loaded.nodes[0].action = Action::new_full_heart(if player { 78 } else { 79 });
+        storage::save_tree(&name, &loaded).expect("update file after opening table");
+        viewer.apply_file_action(file_browser::FileAction::Load(name.clone()));
+        assert!(viewer.file_browser.is_none());
+        let (current, initial, opponent) = if player {
+            (
+                &viewer.world.player,
+                &viewer.initial_player,
+                &viewer.world.enemy,
+            )
+        } else {
+            (
+                &viewer.world.enemy,
+                &viewer.initial_enemy,
+                &viewer.world.player,
+            )
+        };
+        assert_eq!(current.name, name);
+        assert_eq!(initial.name, name);
+        assert_eq!(hp(current), hp(&loaded));
+        assert_eq!(hp(initial), hp(&loaded));
+        assert_eq!(opponent.name, opponent_name);
+        assert_eq!(hearts(opponent), opponent_hp);
+        assert_eq!(viewer.world.next_turn_is_player, next_turn);
+        assert_eq!(viewer.turns, 7);
+        assert_eq!(viewer.seed, 31);
+        assert_eq!(
+            rand::Rng::next_u64(&mut viewer.rng),
+            rand::Rng::next_u64(&mut expected_rng)
+        );
+        viewer.reset();
+        assert_eq!(
+            hp(if player {
+                &viewer.world.player
+            } else {
+                &viewer.world.enemy
+            }),
+            hp(&loaded)
+        );
+    }
+    std::fs::remove_file(
+        storage::saved_trees_dir()
+            .expect("directory")
+            .join(format!("{name}.json")),
+    )
+    .expect("remove fixture");
+}
+
+#[test]
+fn failed_file_operations_keep_the_table_and_battle_unchanged() {
+    let name = format!(
+        "test-viewer-error-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    );
+    let mut viewer = Viewer::new();
+    let original_name = viewer.world.player.name.clone();
+    let initial_hp = hp(&viewer.world.player);
+    let mut saved = viewer.initial_player.clone();
+    saved.name.clone_from(&name);
+    storage::save_tree(&name, &saved).expect("save fixture");
+    viewer.file_browser = Some(file_browser::open(true, FileMode::Load, &name));
+    let path = storage::saved_trees_dir()
+        .expect("directory")
+        .join(format!("{name}.json"));
+    std::fs::remove_file(&path).expect("delete file after opening table");
+    viewer.apply_file_action(file_browser::FileAction::Load(name.clone()));
+    assert!(
+        viewer
+            .file_browser
+            .as_ref()
+            .expect("table stays open")
+            .error
+            .is_some()
+    );
+    std::fs::write(&path, "{").expect("corrupt file");
+    viewer.apply_file_action(file_browser::FileAction::Load(name));
+    assert!(
+        viewer
+            .file_browser
+            .as_ref()
+            .expect("table stays open")
+            .error
+            .is_some()
+    );
+    viewer.file_browser = Some(file_browser::open(true, FileMode::Save, &original_name));
+    viewer.apply_file_action(file_browser::FileAction::Save("../invalid".into()));
+    assert!(
+        viewer
+            .file_browser
+            .as_ref()
+            .expect("table stays open")
+            .error
+            .is_some()
+    );
+    assert_eq!(viewer.world.player.name, original_name);
+    assert_eq!(viewer.initial_player.name, original_name);
+    assert_eq!(hp(&viewer.world.player), initial_hp);
+    assert_eq!(viewer.turns, 0);
+    viewer.apply_file_action(file_browser::FileAction::Close);
+    assert!(viewer.file_browser.is_none());
+    std::fs::remove_file(path).expect("remove fixture");
+}
+
+#[test]
 fn playback_spaces_steps_and_stops_at_the_current_turn_boundary() {
     let mut viewer = Viewer::new();
     viewer.world = World::new(

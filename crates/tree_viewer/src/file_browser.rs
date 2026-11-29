@@ -13,6 +13,13 @@ enum Selection {
     New,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum FileAction {
+    Close,
+    Save(String),
+    Load(String),
+}
+
 pub struct FileBrowser {
     pub player: bool,
     mode: FileMode,
@@ -20,7 +27,7 @@ pub struct FileBrowser {
     selected: Option<Selection>,
     scroll_to_selected: bool,
     new_name: String,
-    error: Option<String>,
+    pub error: Option<String>,
 }
 
 pub fn open(player: bool, mode: FileMode, name: &str) -> FileBrowser {
@@ -53,8 +60,13 @@ pub fn open(player: bool, mode: FileMode, name: &str) -> FileBrowser {
     }
 }
 
-/// Returns true when the table is dismissed. Selection alone does not modify trees or files.
-pub fn show(ctx: &egui::Context, browser: &mut FileBrowser, current: &CreatureTree) -> bool {
+/// Selection alone does not modify trees or files; the viewer handles the returned action.
+pub fn show(
+    ctx: &egui::Context,
+    browser: &mut FileBrowser,
+    current: &CreatureTree,
+) -> Option<FileAction> {
+    let mut action = None;
     let size = (ctx.content_rect().size() - egui::vec2(128.0, 128.0)).max(egui::Vec2::ZERO);
     let id = egui::Id::unique("tree_files");
     let response = egui::Modal::new(id)
@@ -198,18 +210,42 @@ pub fn show(ctx: &egui::Context, browser: &mut FileBrowser, current: &CreatureTr
                         }
                     });
                 });
-            // File operations are connected in the next implementation stage.
-            ui.add_enabled_ui(false, |ui| {
-                ui.add_sized(
-                    [160.0, 36.0],
-                    egui::Button::new(match browser.mode {
-                        FileMode::Save => "Сохранить",
-                        FileMode::Load => "Загрузить",
-                    }),
-                );
-            });
+            let name = match browser.selected {
+                Some(Selection::Tree(index)) if browser.entries[index].tree.is_ok() => {
+                    Some(browser.entries[index].name.as_str())
+                }
+                Some(Selection::New)
+                    if browser.mode == FileMode::Save && !browser.new_name.trim().is_empty() =>
+                {
+                    Some(browser.new_name.as_str())
+                }
+                _ => None,
+            };
+            if ui
+                .add_enabled_ui(name.is_some(), |ui| {
+                    ui.add_sized(
+                        [160.0, 36.0],
+                        egui::Button::new(match browser.mode {
+                            FileMode::Save => "Сохранить",
+                            FileMode::Load => "Загрузить",
+                        }),
+                    )
+                })
+                .inner
+                .clicked()
+                && let Some(name) = name
+            {
+                action = Some(match browser.mode {
+                    FileMode::Save => FileAction::Save(name.into()),
+                    FileMode::Load => FileAction::Load(name.into()),
+                });
+            }
         });
-    response.should_close()
+    if response.should_close() {
+        Some(FileAction::Close)
+    } else {
+        action
+    }
 }
 
 #[cfg(test)]
