@@ -84,6 +84,7 @@ fn opening_lists_files_selects_by_name_and_keeps_load_errors_visible() {
     std::fs::write(directory.join(format!("{bad}.json")), "{").expect("invalid fixture");
     for mode in [FileMode::Save, FileMode::Load] {
         let browser = open(true, mode, &name);
+        assert!(browser.new_name.is_empty());
         let index = browser
             .entries
             .iter()
@@ -209,7 +210,7 @@ fn initial_new_selection_is_scrolled_into_view_in_a_large_grid() {
             .collect(),
         selected: Some(Selection::New),
         scroll_to_selected: true,
-        new_name: "fresh".into(),
+        new_name: String::new(),
         error: None,
     };
     // Scroll animations are disabled to inspect the final viewport deterministically.
@@ -220,7 +221,7 @@ fn initial_new_selection_is_scrolled_into_view_in_a_large_grid() {
     }
     let visible_new = shapes.iter().any(|shape| {
         if let egui::epaint::Shape::Text(text) = &shape.shape
-            && text.galley.job.text == "New"
+            && text.galley.job.text == "Имя дерева"
         {
             shape
                 .clip_rect
@@ -234,6 +235,8 @@ fn initial_new_selection_is_scrolled_into_view_in_a_large_grid() {
         "the selected New cell must be visible without manual scrolling"
     );
     assert_eq!(browser.selected, Some(Selection::New));
+    assert!(!shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == "New")));
+    assert!(click(&ctx, &mut browser, text_position(&shapes, "Сохранить")).is_none());
 }
 
 #[test]
@@ -252,6 +255,6 @@ fn load_has_no_new_cell_and_empty_lists_are_displayed() {
     let (_, shapes) = frame(&ctx, &mut browser, vec![]);
     let _ = text_position(&shapes, "Нет сохранённых деревьев");
     assert!(click(&ctx, &mut browser, text_position(&shapes, "Загрузить")).is_none());
-    assert!(!shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == "New")));
+    assert!(!shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == "unused")));
     assert_eq!(browser.selected, None);
 }

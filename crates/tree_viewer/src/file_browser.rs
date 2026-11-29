@@ -55,7 +55,7 @@ pub fn open(player: bool, mode: FileMode, name: &str) -> FileBrowser {
         entries,
         selected,
         scroll_to_selected: true,
-        new_name: name.into(),
+        new_name: String::new(),
         error,
     }
 }
@@ -138,31 +138,17 @@ pub fn show(
                                 ),
                                 StrokeKind::Inside,
                             );
-                            let heading = if is_new {
-                                "New"
-                            } else {
-                                &browser.entries[index].name
-                            };
-                            ui.put(
-                                Rect::from_min_size(
-                                    rect.min + egui::vec2(8.0, 4.0),
-                                    egui::vec2(tile_width - 16.0, 26.0),
-                                ),
-                                egui::Label::new(egui::RichText::new(heading).size(16.0))
-                                    .truncate(),
+                            let heading_rect = Rect::from_min_size(
+                                rect.min + egui::vec2(8.0, 4.0),
+                                egui::vec2(tile_width - 16.0, 26.0),
                             );
-                            let mut preview_rect = rect.shrink(8.0);
-                            preview_rect.min.y += 28.0;
                             if is_new {
-                                let input = Rect::from_min_size(
-                                    preview_rect.min,
-                                    egui::vec2(preview_rect.width(), 26.0),
-                                );
                                 let response = ui.put(
-                                    input,
+                                    heading_rect,
                                     egui::TextEdit::singleline(&mut browser.new_name)
                                         .id(id.with("new_name"))
                                         .hint_text("Имя дерева")
+                                        .font(egui::FontId::proportional(16.0))
                                         .align(Align2::CENTER_CENTER),
                                 );
                                 if response.gained_focus() {
@@ -179,8 +165,18 @@ pub fn show(
                                     browser.scroll_to_selected = true;
                                     ui.ctx().request_repaint();
                                 }
-                                preview_rect.min.y += 32.0;
+                            } else {
+                                ui.put(
+                                    heading_rect,
+                                    egui::Label::new(
+                                        egui::RichText::new(&browser.entries[index].name)
+                                            .size(16.0),
+                                    )
+                                    .truncate(),
+                                );
                             }
+                            let mut preview_rect = rect.shrink(8.0);
+                            preview_rect.min.y += 28.0;
                             let tree = if is_new {
                                 Ok(current)
                             } else {
