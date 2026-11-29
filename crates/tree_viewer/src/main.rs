@@ -1,4 +1,5 @@
 mod demo;
+mod file_browser;
 mod node_editor;
 mod tree_view;
 
@@ -48,7 +49,7 @@ struct Viewer {
     seed: u64,
     turns: u64,
     next_auto_step_at: Option<Instant>,
-    file_request: Option<(bool, FileMode)>,
+    file_browser: Option<file_browser::FileBrowser>,
 }
 
 impl Viewer {
@@ -63,7 +64,7 @@ impl Viewer {
             seed,
             turns: 0,
             next_auto_step_at: None,
-            file_request: None,
+            file_browser: None,
         }
     }
 
@@ -72,7 +73,7 @@ impl Viewer {
         self.rng = StdRng::seed_from_u64(self.seed);
         self.turns = 0;
         self.next_auto_step_at = None;
-        self.file_request = None;
+        self.file_browser = None;
     }
 
     fn apply_edits(&mut self, player: bool, edits: &[node_editor::Edit]) {
@@ -288,6 +289,9 @@ impl eframe::App for Viewer {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
+                if self.file_browser.is_some() {
+                    ui.disable();
+                }
                 command = self.controls(ui);
                 ui.separator();
                 let next_path = self.world.next_step_path();
@@ -333,14 +337,21 @@ impl eframe::App for Viewer {
                 BattleCommand::PlayTurn => self.play_turn(Instant::now()),
                 BattleCommand::OpenFiles { player, mode } => {
                     if !self.world.turn_in_progress() && self.next_auto_step_at.is_none() {
-                        self.file_request = Some((player, mode));
+                        let tree = if player {
+                            &self.initial_player
+                        } else {
+                            &self.initial_enemy
+                        };
+                        self.file_browser = Some(file_browser::open(player, mode, &tree.name));
                     }
                 }
             }
             ui.ctx().request_repaint();
         }
 
-        if let Some(outcome) = self.world.outcome() {
+        if self.file_browser.is_none()
+            && let Some(outcome) = self.world.outcome()
+        {
             let text = match outcome {
                 Outcome::PlayerWon => "Player won",
                 Outcome::PlayerLost => "Enemy won",
@@ -357,6 +368,18 @@ impl eframe::App for Viewer {
                     egui::FontId::proportional(64.0),
                     egui::Color32::from_white_alpha(128),
                 );
+        }
+
+        if let Some(browser) = &mut self.file_browser {
+            let tree = if browser.player {
+                &self.initial_player
+            } else {
+                &self.initial_enemy
+            };
+            if file_browser::show(ui.ctx(), browser, tree) {
+                self.file_browser = None;
+                ui.ctx().request_repaint();
+            }
         }
     }
 }
