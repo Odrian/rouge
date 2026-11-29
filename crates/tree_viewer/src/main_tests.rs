@@ -16,6 +16,330 @@ fn hp(tree: &CreatureTree) -> u32 {
     }
 }
 
+fn controls_frame(
+    viewer: &mut Viewer,
+    ctx: &egui::Context,
+    player: bool,
+    events: Vec<egui::Event>,
+) -> (Option<BattleCommand>, Vec<(String, egui::Pos2)>) {
+    let mut command = None;
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(720.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            command = viewer.controls(ui);
+            ui.separator();
+            viewer.tree_name(ui, player);
+            let tree = if player {
+                &viewer.world.player
+            } else {
+                &viewer.world.enemy
+            };
+            let editable = !viewer.world.turn_in_progress() && viewer.next_auto_step_at.is_none();
+            let edits = tree_view::show(ui, "test-tree", tree, &[], editable);
+            viewer.apply_edits(player, &edits);
+        },
+    );
+    output.textures_delta.clear();
+    let labels = output
+        .shapes
+        .into_iter()
+        .filter_map(|shape| {
+            if let egui::epaint::Shape::Text(text) = shape.shape {
+                Some((
+                    text.galley.job.text.clone(),
+                    text.pos + text.galley.rect.center().to_vec2(),
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+    (command, labels)
+}
+
+fn click_control(
+    viewer: &mut Viewer,
+    ctx: &egui::Context,
+    player: bool,
+    text: &str,
+) -> Option<BattleCommand> {
+    let (_, labels) = controls_frame(viewer, ctx, player, vec![]);
+    let pos = labels
+        .into_iter()
+        .find(|(label, pos)| {
+            label == text && (!matches!(text, "Save" | "Load") || (pos.x < 360.0) == player)
+        })
+        .expect("visible control")
+        .1;
+    let mut command = None;
+    for pressed in [true, false] {
+        (command, _) = controls_frame(
+            viewer,
+            ctx,
+            player,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    command
+}
+
+fn replace_focused_text(viewer: &mut Viewer, ctx: &egui::Context, player: bool, text: &str) {
+    let _ = controls_frame(viewer, ctx, player, vec![]);
+    let _ = controls_frame(
+        viewer,
+        ctx,
+        player,
+        vec![
+            egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+            egui::Event::Text(text.into()),
+        ],
+    );
+}
+
+#[test]
+fn file_buttons_are_centered_over_their_trees_without_overlapping_battle_controls() {
+    for width in [800.0, 1440.0] {
+        let mut viewer = Viewer::new();
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(viewer.controls(ui).is_none());
+                ui.separator();
+                ui.columns(2, |columns| {
+                    viewer.tree_name(&mut columns[0], true);
+                    viewer.tree_name(&mut columns[1], false);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let centers = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| {
+                    if let egui::epaint::Shape::Text(text) = &shape.shape
+                        && text.galley.job.text == label
+                    {
+                        Some(text.pos + text.galley.rect.center().to_vec2())
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let saves = centers("Save");
+        let loads = centers("Load");
+        let names = [
+            centers(&viewer.world.player.name)[0],
+            centers(&viewer.world.enemy.name)[0],
+        ];
+        assert_eq!(saves.len(), 2);
+        assert_eq!(loads.len(), 2);
+        for index in 0..2 {
+            assert!((saves[index].x.midpoint(loads[index].x) - names[index].x).abs() < 1.0);
+            assert!(saves[index].y < names[index].y);
+            assert!(loads[index].y < names[index].y);
+        }
+        let buttons: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::epaint::Shape::Rect(rect) = &shape.shape
+                    && rect.fill != egui::Color32::TRANSPARENT
+                    && (rect.rect.height() - 36.0).abs() < 1.0
+                {
+                    Some(rect.rect)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(buttons.len(), 8);
+        for (index, button) in buttons.iter().enumerate() {
+            assert!(button.left() >= 0.0 && button.right() <= width);
+            for other in &buttons[index + 1..] {
+                assert!(!button.intersects(*other));
+            }
+        }
+    }
+}
+
+#[test]
+fn tree_names_stay_centered_while_editing_without_moving_file_buttons() {
+    let mut viewer = Viewer::new();
+    let ctx = egui::Context::default();
+    let position = |labels: &[(String, egui::Pos2)], name: &str| {
+        labels
+            .iter()
+            .find(|(label, _)| label == name)
+            .expect("visible label")
+            .1
+    };
+    for player in [true, false] {
+        let name = if player {
+            viewer.world.player.name.clone()
+        } else {
+            viewer.world.enemy.name.clone()
+        };
+        let (_, before) = controls_frame(&mut viewer, &ctx, player, vec![]);
+        let center = position(&before, &name);
+        assert!((center.x - 360.0).abs() < 1.0, "name center: {center:?}");
+
+        assert!(click_control(&mut viewer, &ctx, player, &name).is_none());
+        let (_, editing) = controls_frame(&mut viewer, &ctx, player, vec![]);
+        assert!(position(&editing, &name).distance(center) < 1.0);
+        replace_focused_text(&mut viewer, &ctx, player, "Renamed tree");
+        let (_, typed) = controls_frame(&mut viewer, &ctx, player, vec![]);
+        assert!(position(&typed, "Renamed tree").distance(center) < 1.0);
+        for button in ["Save", "Load"] {
+            let positions = |labels: &[(String, egui::Pos2)]| {
+                labels
+                    .iter()
+                    .filter(|(label, _)| label == button)
+                    .map(|(_, pos)| *pos)
+                    .collect::<Vec<_>>()
+            };
+            let before_buttons = positions(&before);
+            assert_eq!(before_buttons.len(), 2);
+            assert!(before_buttons.iter().all(|pos| pos.y < center.y));
+            assert_eq!(before_buttons, positions(&editing));
+            assert_eq!(before_buttons, positions(&typed));
+        }
+        let _ = click_control(&mut viewer, &ctx, player, "Save");
+    }
+}
+
+#[test]
+fn names_commit_before_file_requests_and_survive_reset() {
+    let mut viewer = Viewer::new();
+    let ctx = egui::Context::default();
+    for player in [true, false] {
+        let old_name = if player {
+            viewer.world.player.name.clone()
+        } else {
+            viewer.world.enemy.name.clone()
+        };
+        let new_name = format!("renamed-{old_name}");
+        assert!(click_control(&mut viewer, &ctx, player, &old_name).is_none());
+        replace_focused_text(&mut viewer, &ctx, player, &new_name);
+        let command = click_control(&mut viewer, &ctx, player, "Save");
+        assert!(
+            matches!(command, Some(BattleCommand::OpenFiles { player: side, mode: FileMode::Save }) if side == player)
+        );
+        let (current, initial) = if player {
+            (&viewer.world.player, &viewer.initial_player)
+        } else {
+            (&viewer.world.enemy, &viewer.initial_enemy)
+        };
+        assert_eq!(current.name, new_name);
+        assert_eq!(initial.name, new_name);
+    }
+    viewer.reset();
+    assert!(viewer.world.player.name.starts_with("renamed-"));
+    assert!(viewer.world.enemy.name.starts_with("renamed-"));
+}
+
+#[test]
+fn name_edit_escape_cancels_and_enter_commits_the_draft() {
+    let mut viewer = Viewer::new();
+    let ctx = egui::Context::default();
+    let original = viewer.world.player.name.clone();
+    let key = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+
+    assert!(click_control(&mut viewer, &ctx, true, &original).is_none());
+    replace_focused_text(&mut viewer, &ctx, true, "cancelled");
+    assert_eq!(viewer.world.player.name, original);
+    assert_eq!(viewer.initial_player.name, original);
+    let _ = controls_frame(&mut viewer, &ctx, true, vec![key(egui::Key::Escape)]);
+    assert_eq!(viewer.world.player.name, original);
+    assert_eq!(viewer.initial_player.name, original);
+
+    assert!(click_control(&mut viewer, &ctx, true, &original).is_none());
+    replace_focused_text(&mut viewer, &ctx, true, "confirmed");
+    let _ = controls_frame(&mut viewer, &ctx, true, vec![key(egui::Key::Enter)]);
+    assert_eq!(viewer.world.player.name, "confirmed");
+    assert_eq!(viewer.initial_player.name, "confirmed");
+    viewer.reset();
+    assert_eq!(viewer.world.player.name, "confirmed");
+}
+
+#[test]
+fn numeric_edit_commits_on_the_click_that_requests_file_selection() {
+    let mut viewer = Viewer::new();
+    let ctx = egui::Context::default();
+    let value = hp(&viewer.world.player).to_string();
+    assert!(click_control(&mut viewer, &ctx, true, &value).is_none());
+    replace_focused_text(&mut viewer, &ctx, true, "12");
+    assert!(matches!(
+        click_control(&mut viewer, &ctx, true, "Save"),
+        Some(BattleCommand::OpenFiles {
+            player: true,
+            mode: FileMode::Save
+        })
+    ));
+    assert_eq!(hp(&viewer.world.player), 12);
+    assert_eq!(hp(&viewer.initial_player), 12);
+}
+
+#[test]
+fn file_controls_are_blocked_during_partial_turns_and_autoplay() {
+    let mut viewer = Viewer::new();
+    let ctx = egui::Context::default();
+    viewer.step();
+    for autoplay in [false, true] {
+        if autoplay {
+            viewer.world.turn_with_rng(&mut viewer.rng);
+            viewer.play_turn(Instant::now());
+        }
+        for player in [true, false] {
+            assert!(click_control(&mut viewer, &ctx, player, "Save").is_none());
+            assert!(click_control(&mut viewer, &ctx, player, "Load").is_none());
+        }
+    }
+    viewer.reset();
+    assert!(matches!(
+        click_control(&mut viewer, &ctx, false, "Load"),
+        Some(BattleCommand::OpenFiles {
+            player: false,
+            mode: FileMode::Load
+        })
+    ));
+}
+
 #[test]
 fn playback_spaces_steps_and_stops_at_the_current_turn_boundary() {
     let mut viewer = Viewer::new();

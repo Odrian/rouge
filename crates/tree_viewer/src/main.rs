@@ -28,9 +28,16 @@ fn main() -> eframe::Result {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileMode {
+    Save,
+    Load,
+}
+
 enum BattleCommand {
     Step,
     PlayTurn,
+    OpenFiles { player: bool, mode: FileMode },
 }
 
 struct Viewer {
@@ -41,6 +48,7 @@ struct Viewer {
     seed: u64,
     turns: u64,
     next_auto_step_at: Option<Instant>,
+    file_request: Option<(bool, FileMode)>,
 }
 
 impl Viewer {
@@ -55,6 +63,7 @@ impl Viewer {
             seed,
             turns: 0,
             next_auto_step_at: None,
+            file_request: None,
         }
     }
 
@@ -63,6 +72,7 @@ impl Viewer {
         self.rng = StdRng::seed_from_u64(self.seed);
         self.turns = 0;
         self.next_auto_step_at = None;
+        self.file_request = None;
     }
 
     fn apply_edits(&mut self, player: bool, edits: &[node_editor::Edit]) {
@@ -108,58 +118,156 @@ impl Viewer {
         }
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui) -> Option<BattleCommand> {
-        let mut command = None;
-        ui.set_width(406.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled_ui(
-                    self.world.outcome().is_none() && self.next_auto_step_at.is_none(),
-                    |ui| ui.add_sized([64.0, 26.0], egui::Button::new("Step")),
-                )
-                .inner
-                .clicked()
-            {
-                command = Some(BattleCommand::Step);
-            }
-
-            let turn_label = match self.world.outcome() {
-                Some(_) => "end".into(),
-                None if self.world.next_turn_is_player => {
-                    format!("Turn {}: player", self.turns + 1)
+    fn tree_name(&mut self, ui: &mut egui::Ui, player: bool) {
+        let editable = !self.world.turn_in_progress() && self.next_auto_step_at.is_none();
+        let (current, initial) = if player {
+            (&mut self.world.player, &mut self.initial_player)
+        } else {
+            (&mut self.world.enemy, &mut self.initial_enemy)
+        };
+        ui.add_enabled_ui(editable, |ui| {
+            let (header, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
+            let name_rect = header.shrink2(egui::vec2(12.0, 0.0));
+            let id = ui.scope_id().with(("tree_name", player));
+            let mut buffer = ui
+                .ctx()
+                .data_mut(|data| data.get_temp::<String>(id))
+                .unwrap_or_else(|| current.name.clone());
+            let cancel = ui.input(|input| input.key_pressed(egui::Key::Escape));
+            let response = ui.put(
+                name_rect,
+                egui::TextEdit::singleline(&mut buffer)
+                    .id(id)
+                    .font(egui::FontId::proportional(24.0))
+                    .align(egui::Align2::CENTER_CENTER)
+                    .hint_text("Без имени")
+                    .margin(0)
+                    .frame(egui::Frame::NONE),
+            );
+            if response.lost_focus() || (response.has_focus() && cancel) {
+                if editable && !cancel {
+                    current.name.clone_from(&buffer);
+                    initial.name = buffer;
                 }
-                None => format!("Turn {}: enemy", self.turns + 1),
-            };
-            if ui
-                .add_enabled_ui(
-                    self.world.outcome().is_none() && self.next_auto_step_at.is_none(),
-                    |ui| ui.add_sized([170.0, 26.0], egui::Button::new(turn_label).truncate()),
-                )
-                .inner
-                .clicked()
-            {
-                command = Some(BattleCommand::PlayTurn);
-            }
-
-            if ui
-                .add_sized([64.0, 26.0], egui::Button::new("Сброс"))
-                .clicked()
-            {
-                self.reset();
-            }
-
-            if ui
-                .add_sized(
-                    [84.0, 26.0],
-                    egui::Button::new(format!("Seed: {}", self.seed)),
-                )
-                .on_hover_text("Select random seed from [0, 99] and restart")
-                .clicked()
-            {
-                self.seed = rand::random_range(0..=99);
-                self.reset();
+                ui.ctx().data_mut(|data| data.remove::<String>(id));
+                response.surrender_focus();
+                ui.ctx().request_repaint();
+            } else if response.has_focus() {
+                ui.ctx().data_mut(|data| data.insert_temp(id, buffer));
             }
         });
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui) -> Option<BattleCommand> {
+        let mut command = None;
+        let button_height = 36.0;
+        let vertical_padding = 11.0;
+        let [step_width, turn_width, reset_width, seed_width] = [72.0, 174.0, 72.0, 96.0];
+        let file_width = 64.0;
+        let width = ui.available_width();
+        let spacing = ui.spacing().item_spacing.x;
+        let battle_width = spacing.mul_add(3.0, step_width + turn_width + reset_width + seed_width);
+        let file_group_width = 2.0_f32.mul_add(file_width, spacing);
+        let side_center = (width - spacing) / 4.0;
+        let stacked = side_center + file_group_width / 2.0 + spacing > (width - battle_width) / 2.0;
+        let file_offset_y = if stacked {
+            button_height + spacing
+        } else {
+            0.0
+        };
+        let toolbar_height = 2.0_f32.mul_add(vertical_padding, button_height + file_offset_y);
+        let (toolbar, _) =
+            ui.allocate_exact_size(egui::vec2(width, toolbar_height), egui::Sense::hover());
+        let battle_center = egui::pos2(
+            toolbar.center().x,
+            toolbar.top() + vertical_padding + button_height / 2.0,
+        );
+        let battle_rect =
+            egui::Rect::from_center_size(battle_center, egui::vec2(battle_width, button_height));
+        let outcome = self.world.outcome();
+        let can_step = outcome.is_none() && self.next_auto_step_at.is_none();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(battle_rect), |ui| {
+            ui.style_mut().override_font_id = Some(egui::FontId::proportional(18.0));
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(can_step, |ui| {
+                    if ui
+                        .add_sized([step_width, button_height], egui::Button::new("Step"))
+                        .clicked()
+                    {
+                        command = Some(BattleCommand::Step);
+                    }
+
+                    let turn_label = match outcome {
+                        Some(_) => "end".into(),
+                        None if self.world.next_turn_is_player => {
+                            format!("Turn {}: player", self.turns + 1)
+                        }
+                        None => format!("Turn {}: enemy", self.turns + 1),
+                    };
+                    if ui
+                        .add_sized(
+                            [turn_width, button_height],
+                            egui::Button::new(turn_label).truncate(),
+                        )
+                        .clicked()
+                    {
+                        command = Some(BattleCommand::PlayTurn);
+                    }
+                });
+
+                if ui
+                    .add_sized([reset_width, button_height], egui::Button::new("Сброс"))
+                    .clicked()
+                {
+                    self.reset();
+                }
+
+                if ui
+                    .add_sized(
+                        [seed_width, button_height],
+                        egui::Button::new(format!("Seed: {}", self.seed)),
+                    )
+                    .on_hover_text("Select random seed from [0, 99] and restart")
+                    .clicked()
+                {
+                    self.seed = rand::random_range(0..=99);
+                    self.reset();
+                }
+            });
+        });
+
+        let editable = !self.world.turn_in_progress() && self.next_auto_step_at.is_none();
+        for (player, center_x) in [
+            (true, toolbar.left() + side_center),
+            (false, toolbar.right() - side_center),
+        ] {
+            let mut files_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("files", player))
+                    .max_rect(toolbar),
+            );
+            files_ui.style_mut().override_font_id = Some(egui::FontId::proportional(18.0));
+            files_ui.add_enabled_ui(editable, |ui| {
+                let save_rect = egui::Rect::from_center_size(
+                    egui::pos2(
+                        center_x - file_width / 2.0 - spacing / 2.0,
+                        battle_center.y + file_offset_y,
+                    ),
+                    egui::vec2(file_width, button_height),
+                );
+                let load_rect = save_rect.translate(egui::vec2(file_width + spacing, 0.0));
+                for (rect, label, mode) in [
+                    (save_rect, "Save", FileMode::Save),
+                    (load_rect, "Load", FileMode::Load),
+                ] {
+                    if ui.put(rect, egui::Button::new(label)).clicked() {
+                        command = Some(BattleCommand::OpenFiles { player, mode });
+                    }
+                }
+            });
+        }
+        ui.advance_cursor_after_rect(toolbar);
         command
     }
 }
@@ -169,30 +277,24 @@ impl eframe::App for Viewer {
         let now = Instant::now();
         self.advance_playback(now);
 
-        let controls = egui::Area::new(egui::Id::unique("controls"))
-            .fade_in(false)
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 12.0))
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style())
-                    .show(ui, |ui| self.controls(ui))
-                    .inner
-            });
-
         if let Some(deadline) = self.next_auto_step_at {
             ui.ctx()
                 .request_repaint_after(deadline.saturating_duration_since(Instant::now()));
         }
 
-        let next_path = self.world.next_step_path();
-        let editable = !self.world.turn_in_progress() && self.next_auto_step_at.is_none();
+        let mut command = None;
         let mut player_edits = Vec::new();
         let mut enemy_edits = Vec::new();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
-                ui.add_space(controls.response.rect.height() * 2.0);
+                command = self.controls(ui);
+                ui.separator();
+                let next_path = self.world.next_step_path();
+                let editable = !self.world.turn_in_progress() && self.next_auto_step_at.is_none();
                 ui.columns(2, |columns| {
+                    self.tree_name(&mut columns[0], true);
+                    self.tree_name(&mut columns[1], false);
                     player_edits = tree_view::show(
                         &mut columns[0],
                         "player",
@@ -224,11 +326,16 @@ impl eframe::App for Viewer {
             ui.ctx().request_repaint();
         }
 
-        // Commit inline numeric edits before starting a turn on the same click.
-        if let Some(command) = controls.inner {
+        // Commit inline edits before starting a turn or opening the file table.
+        if let Some(command) = command {
             match command {
                 BattleCommand::Step => self.step(),
                 BattleCommand::PlayTurn => self.play_turn(Instant::now()),
+                BattleCommand::OpenFiles { player, mode } => {
+                    if !self.world.turn_in_progress() && self.next_auto_step_at.is_none() {
+                        self.file_request = Some((player, mode));
+                    }
+                }
             }
             ui.ctx().request_repaint();
         }
