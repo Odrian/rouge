@@ -108,7 +108,7 @@ pub fn show(
                 delete,
                 egui::Button::new(egui::RichText::new("×").size(13.0 * zoom)).frame(false),
             )
-            .on_hover_text("Удалить ветку")
+            .on_hover_text("Delete branch")
             .clicked()
         {
             edits.push(Edit::Delete(id));
@@ -164,7 +164,7 @@ pub fn show(
 
     let gate_parts = match node.continuation {
         Continuation::Always => vec![Part::Text("")],
-        Continuation::Never => vec![Part::Text("Лист")],
+        Continuation::Never => vec![Part::Text("Leaf")],
         Continuation::After { remaining } => vec![
             Part::Text("Wait: "),
             Part::Number(Number::Remaining, remaining.get(), u32::MAX),

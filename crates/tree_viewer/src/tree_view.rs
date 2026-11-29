@@ -135,7 +135,7 @@ fn paint_node(
     };
     let continuation = match node.continuation {
         Continuation::Always => "".into(),
-        Continuation::Never => "Лист".into(),
+        Continuation::Never => "Leaf".into(),
         Continuation::After { remaining } => format!("Wait: {remaining}"),
         Continuation::First { remaining } => format!("Passes: {remaining}"),
         Continuation::Shuffle => "shuffle".into(),

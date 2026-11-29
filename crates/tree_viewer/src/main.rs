@@ -98,7 +98,7 @@ impl Viewer {
             return;
         }
         if self.world.turn_in_progress() || self.next_auto_step_at.is_some() {
-            browser.error = Some("Сохранение и загрузка доступны только между ходами".into());
+            browser.error = Some("End turn to save/load tree".into());
             return;
         }
         let (current, initial) = if browser.player {
@@ -119,6 +119,12 @@ impl Viewer {
                 *current = loaded.clone();
                 *initial = loaded;
             }),
+            file_browser::FileAction::Delete(name) => {
+                browser.error = file_browser::delete(browser, &name)
+                    .err()
+                    .map(|error| error.to_string());
+                return;
+            }
             file_browser::FileAction::Close => unreachable!(),
         };
         match result {
@@ -180,7 +186,7 @@ impl Viewer {
                     .id(id)
                     .font(egui::FontId::proportional(24.0))
                     .align(egui::Align2::CENTER_CENTER)
-                    .hint_text("Без имени")
+                    .hint_text("No name")
                     .margin(0)
                     .frame(egui::Frame::NONE),
             );
@@ -256,7 +262,7 @@ impl Viewer {
                 });
 
                 if ui
-                    .add_sized([reset_width, button_height], egui::Button::new("Сброс"))
+                    .add_sized([reset_width, button_height], egui::Button::new("Reset"))
                     .clicked()
                 {
                     self.reset();

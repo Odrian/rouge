@@ -18,6 +18,7 @@ pub enum FileAction {
     Close,
     Save(String),
     Load(String),
+    Delete(String),
 }
 
 pub struct FileBrowser {
@@ -27,6 +28,7 @@ pub struct FileBrowser {
     selected: Option<Selection>,
     scroll_to_selected: bool,
     new_name: String,
+    confirm_delete: Option<usize>,
     pub error: Option<String>,
 }
 
@@ -56,8 +58,26 @@ pub fn open(player: bool, mode: FileMode, name: &str) -> FileBrowser {
         selected,
         scroll_to_selected: true,
         new_name: String::new(),
+        confirm_delete: None,
         error,
     }
+}
+
+pub fn delete(browser: &mut FileBrowser, name: &str) -> std::io::Result<()> {
+    storage::delete_tree(name)?;
+    if let Some(index) = browser.entries.iter().position(|entry| entry.name == name) {
+        browser.entries.remove(index);
+        if let Some(Selection::Tree(selected)) = browser.selected {
+            if selected == index {
+                browser.selected = (browser.mode == FileMode::Save).then_some(Selection::New);
+                browser.scroll_to_selected = true;
+            } else if selected > index {
+                browser.selected = Some(Selection::Tree(selected - 1));
+            }
+        }
+    }
+    browser.confirm_delete = None;
+    Ok(())
 }
 
 /// Selection alone does not modify trees or files; the viewer handles the returned action.
@@ -75,8 +95,8 @@ pub fn show(
             ui.set_min_size(size);
             ui.set_max_size(size);
             ui.heading(match browser.mode {
-                FileMode::Save => "Сохранить дерево",
-                FileMode::Load => "Загрузить дерево",
+                FileMode::Save => "Save tree",
+                FileMode::Load => "Load tree",
             });
             if let Some(error) = &browser.error {
                 ui.colored_label(Color32::LIGHT_RED, error);
@@ -94,7 +114,7 @@ pub fn show(
                         let count =
                             browser.entries.len() + usize::from(browser.mode == FileMode::Save);
                         if count == 0 && browser.error.is_none() {
-                            ui.label("Нет сохранённых деревьев");
+                            ui.label("empty");
                         }
                         for index in 0..count {
                             let is_new = index == browser.entries.len();
@@ -147,7 +167,7 @@ pub fn show(
                                     heading_rect,
                                     egui::TextEdit::singleline(&mut browser.new_name)
                                         .id(id.with("new_name"))
-                                        .hint_text("Имя дерева")
+                                        .hint_text("Name of tree")
                                         .font(egui::FontId::proportional(16.0))
                                         .align(Align2::CENTER_CENTER),
                                 );
@@ -166,8 +186,22 @@ pub fn show(
                                     ui.ctx().request_repaint();
                                 }
                             } else {
+                                let delete_rect = Rect::from_min_size(
+                                    egui::pos2(heading_rect.right() - 26.0, heading_rect.top()),
+                                    egui::vec2(26.0, 26.0),
+                                );
+                                if ui
+                                    .put(delete_rect, egui::Button::new("×").frame(false))
+                                    .on_hover_text("Delete tree")
+                                    .clicked()
+                                {
+                                    browser.confirm_delete = Some(index);
+                                }
                                 ui.put(
-                                    heading_rect,
+                                    Rect::from_min_max(
+                                        heading_rect.min,
+                                        egui::pos2(delete_rect.left() - 4.0, heading_rect.bottom()),
+                                    ),
                                     egui::Label::new(
                                         egui::RichText::new(&browser.entries[index].name)
                                             .size(16.0),
@@ -177,6 +211,30 @@ pub fn show(
                             }
                             let mut preview_rect = rect.shrink(8.0);
                             preview_rect.min.y += 28.0;
+                            if browser.confirm_delete == Some(index) && !is_new {
+                                let buttons = Rect::from_min_size(
+                                    egui::pos2(
+                                        rect.center().x - 86.0,
+                                        preview_rect.bottom() - 28.0,
+                                    ),
+                                    egui::vec2(80.0, 28.0),
+                                );
+                                if ui.put(buttons, egui::Button::new("Delete")).clicked() {
+                                    action = Some(FileAction::Delete(
+                                        browser.entries[index].name.clone(),
+                                    ));
+                                }
+                                if ui
+                                    .put(
+                                        buttons.translate(egui::vec2(92.0, 0.0)),
+                                        egui::Button::new("Cancel"),
+                                    )
+                                    .clicked()
+                                {
+                                    browser.confirm_delete = None;
+                                }
+                                preview_rect.max.y -= 36.0;
+                            }
                             let tree = if is_new {
                                 Ok(current)
                             } else {
@@ -222,8 +280,8 @@ pub fn show(
                     ui.add_sized(
                         [160.0, 36.0],
                         egui::Button::new(match browser.mode {
-                            FileMode::Save => "Сохранить",
-                            FileMode::Load => "Загрузить",
+                            FileMode::Save => "Save",
+                            FileMode::Load => "Load",
                         }),
                     )
                 })

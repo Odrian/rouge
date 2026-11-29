@@ -141,6 +141,10 @@ fn tree_storage_reports_file_errors_and_rejects_paths_as_names() {
             storage::load_tree(name).err().expect("invalid name").kind(),
             ErrorKind::InvalidInput
         );
+        assert_eq!(
+            storage::delete_tree(name).expect_err("invalid name").kind(),
+            ErrorKind::InvalidInput
+        );
     }
     assert!(!path.exists());
 

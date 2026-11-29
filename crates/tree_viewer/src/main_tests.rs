@@ -478,6 +478,52 @@ fn loading_changes_only_the_selected_side_and_preserves_turn_and_rng() {
 }
 
 #[test]
+fn deleting_a_save_keeps_the_table_open_and_does_not_remove_the_battle_tree() {
+    let name = format!(
+        "test-viewer-delete-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    );
+    let mut viewer = Viewer::new();
+    viewer.initial_player.name.clone_from(&name);
+    viewer.reset();
+    storage::save_tree(&name, &viewer.initial_player).expect("save fixture");
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    let current_hp = hp(&viewer.world.player);
+    let initial_hp = hp(&viewer.initial_player);
+    let next_turn = viewer.world.next_turn_is_player;
+    viewer.file_browser = Some(file_browser::open(true, FileMode::Load, &name));
+    // The defensive guard must also prevent deletion during autoplay.
+    viewer.next_auto_step_at = Some(Instant::now());
+    viewer.apply_file_action(file_browser::FileAction::Delete(name.clone()));
+    assert!(storage::load_tree(&name).is_ok());
+    assert!(viewer.file_browser.as_ref().expect("table").error.is_some());
+    viewer.next_auto_step_at = None;
+    viewer.apply_file_action(file_browser::FileAction::Delete(name.clone()));
+    assert!(
+        viewer
+            .file_browser
+            .as_ref()
+            .expect("table stays open")
+            .error
+            .is_none()
+    );
+    assert_eq!(
+        storage::load_tree(&name).err().expect("deleted").kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert_eq!(viewer.world.player.name, name);
+    assert_eq!(viewer.initial_player.name, name);
+    assert_eq!(hp(&viewer.world.player), current_hp);
+    assert_eq!(hp(&viewer.initial_player), initial_hp);
+    assert_eq!(viewer.world.next_turn_is_player, next_turn);
+    viewer.reset();
+    assert_eq!(viewer.world.player.name, name);
+    assert_eq!(hp(&viewer.world.player), initial_hp);
+}
+
+#[test]
 fn failed_file_operations_keep_the_table_and_battle_unchanged() {
     let name = format!(
         "test-viewer-error-{}-{}",

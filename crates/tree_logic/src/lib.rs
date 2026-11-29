@@ -65,7 +65,7 @@ impl Continuation {
             None => Self::Never,
         }
     }
-    fn does_pass(&self) -> bool {
+    fn does_pass(self) -> bool {
         match self {
             Self::Always | Self::Shuffle => true,
             Self::Never => false,

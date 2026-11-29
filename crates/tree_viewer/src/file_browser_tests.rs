@@ -134,6 +134,7 @@ fn grid_selects_previews_resolves_new_name_conflicts_and_closes_outside() {
         selected: Some(Selection::New),
         scroll_to_selected: true,
         new_name: "fresh".into(),
+        confirm_delete: None,
         error: None,
     };
     let _ = frame(&ctx, &mut browser, vec![]);
@@ -141,7 +142,7 @@ fn grid_selects_previews_resolves_new_name_conflicts_and_closes_outside() {
     let alpha = text_position(&shapes, "alpha");
     let broken = text_position(&shapes, "broken");
     assert_eq!(
-        click(&ctx, &mut browser, text_position(&shapes, "Сохранить")),
+        click(&ctx, &mut browser, text_position(&shapes, "Save")),
         Some(FileAction::Save("fresh".into()))
     );
     assert!(click(&ctx, &mut browser, alpha + egui::vec2(0.0, 70.0)).is_none());
@@ -180,7 +181,7 @@ fn grid_selects_previews_resolves_new_name_conflicts_and_closes_outside() {
     assert_eq!(browser.selected, Some(Selection::Tree(0)));
     let (_, shapes) = frame(&ctx, &mut browser, vec![]);
     assert_eq!(
-        click(&ctx, &mut browser, text_position(&shapes, "Сохранить")),
+        click(&ctx, &mut browser, text_position(&shapes, "Save")),
         Some(FileAction::Save("alpha".into()))
     );
     assert_eq!(
@@ -211,6 +212,7 @@ fn initial_new_selection_is_scrolled_into_view_in_a_large_grid() {
         selected: Some(Selection::New),
         scroll_to_selected: true,
         new_name: String::new(),
+        confirm_delete: None,
         error: None,
     };
     // Scroll animations are disabled to inspect the final viewport deterministically.
@@ -221,7 +223,7 @@ fn initial_new_selection_is_scrolled_into_view_in_a_large_grid() {
     }
     let visible_new = shapes.iter().any(|shape| {
         if let egui::epaint::Shape::Text(text) = &shape.shape
-            && text.galley.job.text == "Имя дерева"
+            && text.galley.job.text == "Name of tree"
         {
             shape
                 .clip_rect
@@ -236,7 +238,88 @@ fn initial_new_selection_is_scrolled_into_view_in_a_large_grid() {
     );
     assert_eq!(browser.selected, Some(Selection::New));
     assert!(!shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == "New")));
-    assert!(click(&ctx, &mut browser, text_position(&shapes, "Сохранить")).is_none());
+    assert!(click(&ctx, &mut browser, text_position(&shapes, "Save")).is_none());
+}
+
+#[test]
+fn deletion_requires_inline_confirmation_even_for_broken_saves() {
+    let ctx = egui::Context::default();
+    let mut browser = FileBrowser {
+        player: true,
+        mode: FileMode::Load,
+        entries: vec![Entry {
+            name: "broken".into(),
+            tree: Err("invalid JSON".into()),
+        }],
+        selected: None,
+        scroll_to_selected: false,
+        new_name: String::new(),
+        confirm_delete: None,
+        error: None,
+    };
+    let _ = frame(&ctx, &mut browser, vec![]);
+    let (_, shapes) = frame(&ctx, &mut browser, vec![]);
+    let cross = text_position(&shapes, "×");
+    assert!(click(&ctx, &mut browser, cross).is_none());
+    assert_eq!(browser.confirm_delete, Some(0));
+    let (_, shapes) = frame(&ctx, &mut browser, vec![]);
+    assert!(click(&ctx, &mut browser, text_position(&shapes, "Cancel")).is_none());
+    assert_eq!(browser.confirm_delete, None);
+    assert_eq!(browser.entries.len(), 1);
+    assert!(click(&ctx, &mut browser, cross).is_none());
+    let (_, shapes) = frame(&ctx, &mut browser, vec![]);
+    assert_eq!(
+        click(&ctx, &mut browser, text_position(&shapes, "Delete")),
+        Some(FileAction::Delete("broken".into()))
+    );
+    assert_eq!(browser.selected, None);
+    assert_eq!(
+        browser.entries.len(),
+        1,
+        "only the action handler may delete files and entries"
+    );
+}
+
+#[test]
+fn deletion_preserves_selection_and_updates_the_grid_only_after_success() {
+    for mode in [FileMode::Save, FileMode::Load] {
+        let prefix = format!(
+            "test-delete-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        );
+        let first = format!("{prefix}-a");
+        let broken = format!("{prefix}-b");
+        storage::save_tree(&first, &tree(&first)).expect("save fixture");
+        let directory = storage::saved_trees_dir().expect("directory");
+        std::fs::write(directory.join(format!("{broken}.json")), "{").expect("broken fixture");
+        let mut browser = open(true, mode, &broken);
+        delete(&mut browser, &first).expect("delete other entry");
+        let Some(Selection::Tree(index)) = browser.selected else {
+            panic!("selection must stay on broken entry");
+        };
+        assert_eq!(browser.entries[index].name, broken);
+        browser.confirm_delete = Some(index);
+        let count = browser.entries.len();
+        assert_eq!(
+            delete(&mut browser, &first)
+                .expect_err("already missing")
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert_eq!(browser.entries.len(), count);
+        assert_eq!(browser.confirm_delete, Some(index));
+        assert_eq!(browser.selected, Some(Selection::Tree(index)));
+        delete(&mut browser, &broken).expect("delete broken selected entry");
+        assert_eq!(browser.entries.len(), count - 1);
+        assert_eq!(
+            browser.selected,
+            (mode == FileMode::Save).then_some(Selection::New)
+        );
+        assert_eq!(browser.confirm_delete, None);
+        assert!(!directory.join(format!("{broken}.json")).exists());
+        assert!(!directory.join(format!("{first}.json")).exists());
+    }
 }
 
 #[test]
@@ -249,12 +332,13 @@ fn load_has_no_new_cell_and_empty_lists_are_displayed() {
         selected: None,
         scroll_to_selected: true,
         new_name: "unused".into(),
+        confirm_delete: None,
         error: None,
     };
     let _ = frame(&ctx, &mut browser, vec![]);
     let (_, shapes) = frame(&ctx, &mut browser, vec![]);
-    let _ = text_position(&shapes, "Нет сохранённых деревьев");
-    assert!(click(&ctx, &mut browser, text_position(&shapes, "Загрузить")).is_none());
+    let _ = text_position(&shapes, "empty");
+    assert!(click(&ctx, &mut browser, text_position(&shapes, "Load")).is_none());
     assert!(!shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == "unused")));
     assert_eq!(browser.selected, None);
 }

@@ -52,6 +52,12 @@ pub fn load_tree(name: &str) -> io::Result<CreatureTree> {
     Ok(tree)
 }
 
+/// Deletes `<name>.json` without parsing it, including malformed saves.
+/// Names follow the same rules as `save_tree`; missing files return `NotFound`.
+pub fn delete_tree(name: &str) -> io::Result<()> {
+    fs::remove_file(tree_path(&saved_trees_dir()?, name)?)
+}
+
 /// Lists UTF-8 file stems of regular `.json` files, sorted by name.
 /// A missing directory is an empty list. Files are not parsed here, so the UI
 /// can display individual load errors instead of hiding invalid saves.
