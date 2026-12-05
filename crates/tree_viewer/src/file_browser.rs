@@ -248,8 +248,14 @@ pub fn show(
                                             .max_rect(preview_rect),
                                     );
                                     preview.set_clip_rect(preview_rect.intersect(ui.clip_rect()));
-                                    let _ =
-                                        tree_view::show(&mut preview, "preview", tree, &[], false);
+                                    let _ = tree_view::show(
+                                        &mut preview,
+                                        "preview",
+                                        tree,
+                                        &[],
+                                        false,
+                                        None,
+                                    );
                                 }
                                 Err(error) => {
                                     ui.put(

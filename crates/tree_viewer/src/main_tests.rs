@@ -1,5 +1,5 @@
 use super::*;
-use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId};
+use tree_logic::{Action, Continuation, CreatureTree, Node, NodeId, Placement};
 
 fn node(action: Action, children: &[usize]) -> Node {
     Node {
@@ -42,8 +42,8 @@ fn controls_frame(
                 &viewer.world.enemy
             };
             let editable = !viewer.world.turn_in_progress() && viewer.next_auto_step_at.is_none();
-            let edits = tree_view::show(ui, "test-tree", tree, &[], editable);
-            viewer.apply_edits(player, &edits);
+            let response = tree_view::show(ui, "test-tree", tree, &[], editable, None);
+            viewer.apply_edits(player, &response.edits);
         },
     );
     output.textures_delta.clear();
@@ -577,6 +577,316 @@ fn failed_file_operations_keep_the_table_and_battle_unchanged() {
     viewer.apply_file_action(file_browser::FileAction::Close);
     assert!(viewer.file_browser.is_none());
     std::fs::remove_file(path).expect("remove fixture");
+}
+
+fn battle_frame(
+    viewer: &mut Viewer,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| viewer.show(ui),
+    );
+    output.textures_delta.clear();
+    output.shapes
+}
+
+fn battle_click(viewer: &mut Viewer, ctx: &egui::Context, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        let _ = battle_frame(
+            viewer,
+            ctx,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+}
+
+#[test]
+fn click_move_previews_without_mutation_then_commits_or_cancels() {
+    let ctx = egui::Context::default();
+    let mut viewer = Viewer::new();
+    let _ = battle_frame(&mut viewer, &ctx, vec![]);
+    let shapes = battle_frame(&mut viewer, &ctx, vec![]);
+    let handles: Vec<_> = shapes
+        .iter()
+        .filter_map(|shape| {
+            if let egui::epaint::Shape::Path(path) = &shape.shape
+                && path.fill == egui::Color32::from_rgb(80, 160, 210)
+            {
+                Some(path.points[0] + egui::vec2(4.0, 4.0))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        handles.len(),
+        viewer.world.player.nodes.len() + viewer.world.enemy.nodes.len() - 2,
+        "roots have no move handles"
+    );
+    let target = shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::epaint::Shape::Text(text) = &shape.shape
+                && text.galley.job.text == "shuffle"
+            {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            } else {
+                None
+            }
+        })
+        .expect("enemy root");
+    let reset = shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::epaint::Shape::Text(text) = &shape.shape
+                && text.galley.job.text == "Reset"
+            {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            } else {
+                None
+            }
+        })
+        .expect("reset button");
+    // Player node 2 owns the delayed attack subtree.
+    let source = handles[1];
+    let original_counts = (
+        viewer.world.player.nodes.len(),
+        viewer.world.enemy.nodes.len(),
+    );
+    battle_click(&mut viewer, &ctx, source);
+    assert_eq!(viewer.moving.as_ref().expect("picked up").node, NodeId(2));
+    let shapes = battle_frame(&mut viewer, &ctx, vec![egui::Event::PointerMoved(target)]);
+    let movement = viewer
+        .moving
+        .as_ref()
+        .expect("moving")
+        .target
+        .expect("destination");
+    assert!(!movement.to_player);
+    assert!(
+        matches!(movement.destination, Placement::Child { parent, .. } if parent == viewer.world.enemy.root)
+    );
+    assert_eq!(
+        (
+            viewer.world.player.nodes.len(),
+            viewer.world.enemy.nodes.len()
+        ),
+        original_counts
+    );
+    assert!(shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Rect(rect) if rect.stroke.color == egui::Color32::from_rgb(80, 200, 230))), "destination outline");
+    // Repeated frames with a stationary pointer must not change the proposed destination.
+    for _ in 0..3 {
+        let _ = battle_frame(&mut viewer, &ctx, vec![]);
+    }
+    assert_eq!(
+        viewer.moving.as_ref().expect("moving").target,
+        Some(movement)
+    );
+    let _ = battle_frame(
+        &mut viewer,
+        &ctx,
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(viewer.moving.is_none());
+    assert_eq!(
+        (
+            viewer.world.player.nodes.len(),
+            viewer.world.enemy.nodes.len()
+        ),
+        original_counts
+    );
+    let _ = battle_frame(&mut viewer, &ctx, vec![]);
+    battle_click(&mut viewer, &ctx, source);
+    viewer.turns = 7;
+    battle_click(&mut viewer, &ctx, reset);
+    assert!(viewer.moving.is_none());
+    assert_eq!(viewer.turns, 7);
+    assert_eq!(
+        (
+            viewer.world.player.nodes.len(),
+            viewer.world.enemy.nodes.len()
+        ),
+        original_counts
+    );
+    let _ = battle_frame(&mut viewer, &ctx, vec![]);
+    battle_click(&mut viewer, &ctx, source);
+    assert!(viewer.moving.is_some());
+    let _ = battle_frame(&mut viewer, &ctx, vec![egui::Event::PointerMoved(target)]);
+    battle_click(&mut viewer, &ctx, target);
+    assert!(viewer.moving.is_none());
+    assert_eq!(viewer.world.player.nodes.len(), original_counts.0 - 2);
+    assert_eq!(viewer.world.enemy.nodes.len(), original_counts.1 + 2);
+    let moved = NodeId(original_counts.1);
+    assert!(
+        viewer.world.enemy.nodes[viewer.world.enemy.root.0]
+            .children
+            .contains(&moved)
+    );
+    assert_eq!(viewer.world.enemy.nodes[moved.0].children.len(), 1);
+    viewer.reset();
+    assert_eq!(viewer.world.player.nodes.len(), original_counts.0 - 2);
+    assert_eq!(viewer.world.enemy.nodes.len(), original_counts.1 + 2);
+}
+
+#[test]
+fn upper_half_preview_and_click_insert_a_leaf_above_the_other_root() {
+    let ctx = egui::Context::default();
+    let mut viewer = Viewer::new();
+    let _ = battle_frame(&mut viewer, &ctx, vec![]);
+    let shapes = battle_frame(&mut viewer, &ctx, vec![]);
+    let source = shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::epaint::Shape::Path(path) = &shape.shape
+                && path.fill == egui::Color32::from_rgb(80, 160, 210)
+            {
+                Some(path.points[0] + egui::vec2(4.0, 4.0))
+            } else {
+                None
+            }
+        })
+        .expect("first player leaf handle");
+    let label = shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::epaint::Shape::Text(text) = &shape.shape
+                && text.galley.job.text == "shuffle"
+            {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            } else {
+                None
+            }
+        })
+        .expect("enemy root label");
+    let upper = shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::epaint::Shape::Rect(rect) = &shape.shape
+                && rect.fill == egui::Color32::from_rgb(68, 57, 86)
+                && rect.rect.contains(label)
+            {
+                Some(rect.rect.center_top() + egui::vec2(0.0, 10.0))
+            } else {
+                None
+            }
+        })
+        .expect("upper half of enemy root");
+    let old_root = viewer.world.enemy.root;
+    let new_root = NodeId(viewer.world.enemy.nodes.len());
+    battle_click(&mut viewer, &ctx, source);
+    let shapes = battle_frame(&mut viewer, &ctx, vec![egui::Event::PointerMoved(upper)]);
+    assert_eq!(
+        viewer
+            .moving
+            .as_ref()
+            .expect("moving")
+            .target
+            .expect("destination")
+            .destination,
+        Placement::Above(old_root)
+    );
+    assert_eq!(
+        viewer.world.enemy.root, old_root,
+        "preview is not committed"
+    );
+    assert!(shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Rect(rect) if rect.fill == egui::Color32::from_rgba_unmultiplied(80, 200, 230, 40))), "active zone is highlighted");
+    battle_click(&mut viewer, &ctx, upper);
+    assert!(viewer.moving.is_none());
+    assert_eq!(viewer.world.enemy.root, new_root);
+    assert_eq!(
+        viewer.world.enemy.nodes[new_root.0].children,
+        vec![old_root]
+    );
+    assert_eq!(viewer.initial_enemy.root, new_root);
+    assert_eq!(viewer.turns, 0);
+    viewer.reset();
+    assert_eq!(viewer.world.enemy.root, new_root);
+    assert_eq!(
+        viewer.world.enemy.nodes[new_root.0].children,
+        vec![old_root]
+    );
+}
+
+#[test]
+fn transferring_shuffled_and_damaged_branches_keeps_reset_ids_and_state_separate() {
+    let mut viewer = Viewer::new();
+    viewer.initial_player.nodes = vec![
+        node(Action::new_full_heart(10), &[1]),
+        node(Action::None, &[2, 3]),
+        node(Action::new_full_heart(10), &[]),
+        node(Action::new_damage(4), &[]),
+    ];
+    viewer.initial_player.nodes[1].continuation = Continuation::Shuffle;
+    viewer.initial_player.nodes[3].continuation = Continuation::new_first(3);
+    viewer.reset();
+    viewer.world.player.nodes[1].children.reverse();
+    viewer.world.player.nodes[2].action = Action::IsHeart { hp: 3, max_hp: 10 };
+    viewer.world.player.nodes[3].continuation = Continuation::new_first(1);
+    let offset = viewer.world.enemy.nodes.len();
+    let movement = BranchMove {
+        from_player: true,
+        node: NodeId(1),
+        to_player: false,
+        destination: Placement::Child {
+            parent: viewer.world.enemy.root,
+            before: None,
+        },
+    };
+    viewer.next_auto_step_at = Some(Instant::now());
+    viewer.apply_branch_move(movement);
+    assert_eq!(viewer.world.player.nodes.len(), 4);
+    viewer.next_auto_step_at = None;
+    viewer.apply_branch_move(movement);
+    assert_eq!(
+        viewer.world.enemy.nodes[offset].children,
+        vec![NodeId(offset + 2), NodeId(offset + 1)]
+    );
+    assert_eq!(
+        viewer.initial_enemy.nodes[offset].children,
+        vec![NodeId(offset + 1), NodeId(offset + 2)]
+    );
+    assert!(matches!(
+        viewer.world.enemy.nodes[offset + 1].action,
+        Action::IsHeart { hp: 3, .. }
+    ));
+    assert!(matches!(
+        viewer.initial_enemy.nodes[offset + 1].action,
+        Action::IsHeart { hp: 10, .. }
+    ));
+    assert!(
+        matches!(viewer.world.enemy.nodes[offset + 2].continuation, Continuation::First { remaining } if remaining.get() == 1)
+    );
+    assert!(
+        matches!(viewer.initial_enemy.nodes[offset + 2].continuation, Continuation::First { remaining } if remaining.get() == 3)
+    );
+    viewer.reset();
+    assert!(matches!(
+        viewer.world.enemy.nodes[offset + 1].action,
+        Action::IsHeart { hp: 10, .. }
+    ));
 }
 
 #[test]

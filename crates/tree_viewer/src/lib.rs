@@ -9,7 +9,7 @@ mod main_tests;
 use core::time::Duration;
 use eframe::egui;
 use rand::{SeedableRng as _, rngs::StdRng};
-use tree_logic::{CreatureTree, Outcome, World, storage};
+use tree_logic::{BranchMove, CreatureTree, Outcome, World, move_branch, storage};
 use web_time::Instant;
 
 const STEP_DELAY: Duration = Duration::from_millis(200);
@@ -82,6 +82,7 @@ struct Viewer {
     turns: u64,
     next_auto_step_at: Option<Instant>,
     file_browser: Option<file_browser::FileBrowser>,
+    moving: Option<tree_view::Moving>,
 }
 
 impl Viewer {
@@ -97,6 +98,7 @@ impl Viewer {
             turns: 0,
             next_auto_step_at: None,
             file_browser: None,
+            moving: None,
         }
     }
 
@@ -106,6 +108,27 @@ impl Viewer {
         self.turns = 0;
         self.next_auto_step_at = None;
         self.file_browser = None;
+        self.moving = None;
+    }
+
+    fn apply_branch_move(&mut self, movement: BranchMove) {
+        if self.world.turn_in_progress()
+            || self.next_auto_step_at.is_some()
+            || self.file_browser.is_some()
+        {
+            return;
+        }
+        let (mut player, mut enemy) = (self.world.player.clone(), self.world.enemy.clone());
+        let (mut initial_player, mut initial_enemy) =
+            (self.initial_player.clone(), self.initial_enemy.clone());
+        if move_branch(&mut player, &mut enemy, movement).is_some()
+            && move_branch(&mut initial_player, &mut initial_enemy, movement).is_some()
+        {
+            self.world.player = player;
+            self.world.enemy = enemy;
+            self.initial_player = initial_player;
+            self.initial_enemy = initial_enemy;
+        }
     }
 
     fn apply_edits(&mut self, player: bool, edits: &[node_editor::Edit]) {
@@ -351,6 +374,12 @@ impl Viewer {
 
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+impl Viewer {
+    fn show(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
         self.advance_playback(now);
 
@@ -362,20 +391,33 @@ impl eframe::App for Viewer {
         let mut command = None;
         let mut player_edits = Vec::new();
         let mut enemy_edits = Vec::new();
+        let mut picked_up = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
                 if self.file_browser.is_some() {
                     ui.disable();
                 }
-                command = self.controls(ui);
+                command = ui
+                    .add_enabled_ui(self.moving.is_none(), |ui| self.controls(ui))
+                    .inner;
                 ui.separator();
                 let next_path = self.world.next_step_path();
                 let editable = !self.world.turn_in_progress() && self.next_auto_step_at.is_none();
                 ui.columns(2, |columns| {
-                    self.tree_name(&mut columns[0], true);
-                    self.tree_name(&mut columns[1], false);
-                    player_edits = tree_view::show(
+                    columns[0].add_enabled_ui(self.moving.is_none(), |ui| self.tree_name(ui, true));
+                    columns[1]
+                        .add_enabled_ui(self.moving.is_none(), |ui| self.tree_name(ui, false));
+                    if let Some(moving) = &mut self.moving {
+                        tree_view::show_moving(
+                            columns,
+                            &self.world.player,
+                            &self.world.enemy,
+                            moving,
+                        );
+                        return;
+                    }
+                    let player_response = tree_view::show(
                         &mut columns[0],
                         "player",
                         &self.world.player,
@@ -385,8 +427,9 @@ impl eframe::App for Viewer {
                             &[]
                         },
                         editable,
+                        None,
                     );
-                    enemy_edits = tree_view::show(
+                    let enemy_response = tree_view::show(
                         &mut columns[1],
                         "enemy",
                         &self.world.enemy,
@@ -396,13 +439,38 @@ impl eframe::App for Viewer {
                             &next_path
                         },
                         editable,
+                        None,
                     );
+                    player_edits = player_response.edits;
+                    enemy_edits = enemy_response.edits;
+                    picked_up = player_response
+                        .picked_up
+                        .map(|node| (true, node))
+                        .or_else(|| enemy_response.picked_up.map(|node| (false, node)));
                 });
             });
 
         if !player_edits.is_empty() || !enemy_edits.is_empty() {
             self.apply_edits(true, &player_edits);
             self.apply_edits(false, &enemy_edits);
+            ui.ctx().request_repaint();
+        }
+
+        let cancel = ui.input(|input| input.key_pressed(egui::Key::Escape));
+        let clicked = ui.input(|input| input.pointer.primary_clicked());
+        if self.moving.is_some() && (cancel || clicked) {
+            let target = self.moving.take().and_then(|moving| moving.target);
+            if !cancel && let Some(target) = target {
+                self.apply_branch_move(target);
+            }
+            ui.ctx().request_repaint();
+        } else if let Some((from_player, node)) = picked_up {
+            self.moving = Some(tree_view::Moving {
+                from_player,
+                node,
+                target: None,
+                pointer: None,
+            });
             ui.ctx().request_repaint();
         }
 
@@ -426,6 +494,7 @@ impl eframe::App for Viewer {
         }
 
         if self.file_browser.is_none()
+            && self.moving.is_none()
             && let Some(outcome) = self.world.outcome()
         {
             let text = match outcome {

@@ -97,6 +97,22 @@ pub struct CreatureTree {
 }
 
 impl CreatureTree {
+    /// All nodes in a branch, including blocked descendants, in node-index order.
+    #[must_use]
+    pub fn branch_nodes(&self, root: NodeId) -> Vec<NodeId> {
+        let mut included = vec![false; self.nodes.len()];
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            included[id.0] = true;
+            pending.extend_from_slice(&self.nodes[id.0].children);
+        }
+        included
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, included)| included.then_some(NodeId(index)))
+            .collect()
+    }
+
     /// Deletes the selected branches, including descendants blocked by continuations.
     /// The tree root is never deleted; repeated and overlapping selections are supported.
     ///
@@ -180,6 +196,130 @@ impl CreatureTree {
             .into_iter()
             .find_map(|child| self.find_random_heart(child, rng))
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Child {
+        parent: NodeId,
+        before: Option<NodeId>,
+    },
+    Above(NodeId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BranchMove {
+    pub from_player: bool,
+    pub node: NodeId,
+    pub to_player: bool,
+    pub destination: Placement,
+}
+
+/// Move a whole branch between turns. Only childless nodes can be inserted above a node.
+/// Invalid destinations leave both trees unchanged. Cross-tree moves compact the source
+/// and append nodes to the destination, so IDs can change. Returns the moved root's ID.
+/// Node-index order keeps remapping independent of combat shuffles.
+pub fn move_branch(
+    player: &mut CreatureTree,
+    enemy: &mut CreatureTree,
+    movement: BranchMove,
+) -> Option<NodeId> {
+    let trees = [player, enemy];
+    let from = usize::from(!movement.from_player);
+    let to = usize::from(!movement.to_player);
+    let node = movement.node;
+    let target = match movement.destination {
+        Placement::Child { parent, .. } | Placement::Above(parent) => parent,
+    };
+    if node == trees[from].root
+        || node.0 >= trees[from].nodes.len()
+        || target.0 >= trees[to].nodes.len()
+    {
+        return None;
+    }
+    let branch = trees[from].branch_nodes(node);
+    if from == to && branch.contains(&target) {
+        return None;
+    }
+    let target_parent = match movement.destination {
+        Placement::Child { parent, before } => {
+            if let Some(before) = before
+                && ((from == to && before == node)
+                    || !trees[to].nodes[parent.0].children.contains(&before))
+            {
+                return None;
+            }
+            None
+        }
+        Placement::Above(target) => {
+            if !trees[from].nodes[node.0].children.is_empty() {
+                return None;
+            }
+            if target == trees[to].root {
+                None
+            } else {
+                Some(
+                    trees[to]
+                        .nodes
+                        .iter()
+                        .position(|parent| parent.children.contains(&target))?,
+                )
+            }
+        }
+    };
+    let old_parent = trees[from]
+        .nodes
+        .iter()
+        .position(|parent| parent.children.contains(&node))?;
+    let moved = if from == to {
+        trees[from].nodes[old_parent]
+            .children
+            .retain(|child| *child != node);
+        node
+    } else {
+        let mut remap = vec![None; trees[from].nodes.len()];
+        let offset = trees[to].nodes.len();
+        for (index, id) in branch.iter().enumerate() {
+            remap[id.0] = Some(NodeId(offset + index));
+        }
+        let copied: Vec<_> = branch
+            .iter()
+            .map(|id| {
+                let mut node = trees[from].nodes[id.0].clone();
+                for child in &mut node.children {
+                    *child = remap[child.0].expect("all descendants are included");
+                }
+                node
+            })
+            .collect();
+        trees[to].nodes.extend(copied);
+        trees[from].delete_branches(&[node]);
+        remap[node.0]?
+    };
+    let tree = &mut *trees[to];
+    match movement.destination {
+        Placement::Child { parent, before } => {
+            let children = &mut tree.nodes[parent.0].children;
+            let index = before
+                .and_then(|before| children.iter().position(|child| *child == before))
+                .unwrap_or(children.len());
+            children.insert(index, moved);
+        }
+        Placement::Above(target) => {
+            if let Some(parent) = target_parent {
+                let slot = tree.nodes[parent]
+                    .children
+                    .iter_mut()
+                    .find(|child| **child == target)
+                    .expect("target remains attached");
+                *slot = moved;
+            } else {
+                tree.root = moved;
+            }
+            tree.nodes[moved.0].children.push(target);
+        }
+    }
+    Some(moved)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

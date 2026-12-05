@@ -265,6 +265,223 @@ fn deleting_branches_removes_blocked_descendants_and_preserves_surviving_links()
 }
 
 #[test]
+fn branch_moves_reorder_reparent_and_transfer_blocked_descendants() {
+    let mut player = CreatureTree {
+        name: "player".into(),
+        root: NodeId(0),
+        nodes: vec![
+            heart(10, &[1, 2]),
+            node(Action::None, &[3]),
+            heart(5, &[]),
+            node(Action::new_damage(7), &[]),
+        ],
+    };
+    player.nodes[1].continuation = Continuation::Never;
+    let mut enemy = CreatureTree {
+        name: "enemy".into(),
+        root: NodeId(0),
+        nodes: vec![heart(10, &[])],
+    };
+    let reorder = BranchMove {
+        from_player: true,
+        node: NodeId(2),
+        to_player: true,
+        destination: Placement::Child {
+            parent: NodeId(0),
+            before: Some(NodeId(1)),
+        },
+    };
+    assert_eq!(
+        move_branch(&mut player, &mut enemy, reorder),
+        Some(NodeId(2))
+    );
+    assert_eq!(player.nodes[0].children, vec![NodeId(2), NodeId(1)]);
+    let reparent = BranchMove {
+        node: NodeId(1),
+        destination: Placement::Child {
+            parent: NodeId(2),
+            before: None,
+        },
+        ..reorder
+    };
+    assert_eq!(
+        move_branch(&mut player, &mut enemy, reparent),
+        Some(NodeId(1))
+    );
+    assert_eq!(player.nodes[2].children, vec![NodeId(1)]);
+    assert_eq!(player.nodes[1].children, vec![NodeId(3)]);
+    let transfer = BranchMove {
+        to_player: false,
+        destination: Placement::Child {
+            parent: NodeId(0),
+            before: None,
+        },
+        ..reparent
+    };
+    assert_eq!(
+        move_branch(&mut player, &mut enemy, transfer),
+        Some(NodeId(1))
+    );
+    assert_eq!(player.nodes.len(), 2);
+    assert_eq!(player.nodes[0].children, vec![NodeId(1)]);
+    assert!(player.nodes[1].children.is_empty());
+    assert_eq!(enemy.nodes[1].children, vec![NodeId(2)]);
+    assert!(matches!(enemy.nodes[1].continuation, Continuation::Never));
+    assert!(matches!(
+        enemy.nodes[2].action,
+        Action::Damage { amount: 7 }
+    ));
+    assert_eq!(player.name, "player");
+    assert_eq!(enemy.name, "enemy");
+}
+
+#[test]
+fn inserting_above_preserves_siblings_and_can_replace_roots_without_cycles() {
+    let mut player = CreatureTree {
+        name: "player".into(),
+        root: NodeId(0),
+        nodes: vec![
+            heart(10, &[1, 2]),
+            node(Action::None, &[3]),
+            node(Action::new_heal(2), &[]),
+            node(Action::new_damage(4), &[]),
+        ],
+    };
+    let mut enemy = CreatureTree {
+        name: "enemy".into(),
+        root: NodeId(0),
+        nodes: vec![heart(10, &[1]), node(Action::new_damage(7), &[])],
+    };
+    let above = BranchMove {
+        from_player: true,
+        node: NodeId(2),
+        to_player: true,
+        destination: Placement::Above(NodeId(1)),
+    };
+    assert_eq!(move_branch(&mut player, &mut enemy, above), Some(NodeId(2)));
+    assert_eq!(player.nodes[0].children, vec![NodeId(2)]);
+    assert_eq!(player.nodes[2].children, vec![NodeId(1)]);
+    assert_eq!(player.nodes[1].children, vec![NodeId(3)]);
+    // A descendant leaf can become the new root after it is detached from its old parent.
+    assert_eq!(
+        move_branch(
+            &mut player,
+            &mut enemy,
+            BranchMove {
+                node: NodeId(3),
+                destination: Placement::Above(NodeId(0)),
+                ..above
+            }
+        ),
+        Some(NodeId(3))
+    );
+    assert_eq!(player.root, NodeId(3));
+    assert_eq!(player.nodes[3].children, vec![NodeId(0)]);
+    assert!(player.nodes[1].children.is_empty());
+    assert_eq!(player.branch_nodes(player.root).len(), 4);
+    // Move that now-childless node across trees and make it the enemy's root.
+    assert_eq!(
+        move_branch(
+            &mut player,
+            &mut enemy,
+            BranchMove {
+                node: NodeId(1),
+                to_player: false,
+                destination: Placement::Above(NodeId(0)),
+                ..above
+            }
+        ),
+        Some(NodeId(2))
+    );
+    assert_eq!(enemy.root, NodeId(2));
+    assert_eq!(enemy.nodes[2].children, vec![NodeId(0)]);
+    assert_eq!(enemy.nodes[0].children, vec![NodeId(1)]);
+    assert_eq!(
+        player.root,
+        NodeId(2),
+        "source root is remapped after compaction"
+    );
+    assert_eq!(player.branch_nodes(player.root).len(), 3);
+}
+
+#[test]
+fn invalid_branch_moves_do_not_mutate_either_tree() {
+    let mut player = CreatureTree {
+        name: "player".into(),
+        root: NodeId(0),
+        nodes: vec![heart(10, &[1]), node(Action::None, &[2]), heart(5, &[])],
+    };
+    let mut enemy = player.clone();
+    let before = serde_json::to_value((&player, &enemy)).expect("snapshot");
+    let movement = BranchMove {
+        from_player: true,
+        node: NodeId(1),
+        to_player: true,
+        destination: Placement::Child {
+            parent: NodeId(0),
+            before: None,
+        },
+    };
+    for invalid in [
+        BranchMove {
+            destination: Placement::Above(NodeId(0)),
+            ..movement
+        }, // not a single node
+        BranchMove {
+            node: NodeId(2),
+            destination: Placement::Above(NodeId(2)),
+            ..movement
+        },
+        BranchMove {
+            node: NodeId(0),
+            to_player: false,
+            ..movement
+        },
+        BranchMove {
+            destination: Placement::Child {
+                parent: NodeId(1),
+                before: None,
+            },
+            ..movement
+        },
+        BranchMove {
+            destination: Placement::Child {
+                parent: NodeId(2),
+                before: None,
+            },
+            ..movement
+        },
+        BranchMove {
+            destination: Placement::Child {
+                parent: NodeId(99),
+                before: None,
+            },
+            ..movement
+        },
+        BranchMove {
+            destination: Placement::Child {
+                parent: NodeId(0),
+                before: Some(NodeId(2)),
+            },
+            ..movement
+        },
+        BranchMove {
+            destination: Placement::Child {
+                parent: NodeId(0),
+                before: Some(NodeId(1)),
+            },
+            ..movement
+        },
+    ] {
+        assert_eq!(move_branch(&mut player, &mut enemy, invalid), None);
+        assert_eq!(
+            serde_json::to_value((&player, &enemy)).expect("snapshot"),
+            before
+        );
+    }
+}
+
+#[test]
 fn death_depends_on_potential_reachability() {
     let mut tree = CreatureTree {
         name: "test".into(),
