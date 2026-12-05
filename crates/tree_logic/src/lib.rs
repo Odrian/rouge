@@ -32,12 +32,15 @@ pub enum Action {
 }
 
 impl Action {
+    #[must_use]
     pub fn new_full_heart(hp: u32) -> Self {
         Self::IsHeart { hp, max_hp: hp }
     }
+    #[must_use]
     pub fn new_damage(amount: u32) -> Self {
         Self::Damage { amount }
     }
+    #[must_use]
     pub fn new_heal(amount: u32) -> Self {
         Self::HealSelf { amount }
     }
@@ -49,28 +52,43 @@ pub enum Continuation {
     Never,
     After { remaining: NonZeroU32 },
     First { remaining: NonZeroU32 },
+    Period { remaining: u32, period: NonZeroU32 },
     Shuffle,
 }
 
 impl Continuation {
+    #[must_use]
     pub fn new_after(n: u32) -> Self {
         match NonZeroU32::new(n) {
             Some(remaining) => Self::After { remaining },
             None => Self::Always,
         }
     }
+    #[must_use]
     pub fn new_first(n: u32) -> Self {
         match NonZeroU32::new(n) {
             Some(remaining) => Self::First { remaining },
             None => Self::Never,
         }
     }
+    /// Allow children after `delay` blocked visits, then once every `period` visits.
+    /// A zero period is clamped to one; blocked ancestors do not advance this counter.
+    #[must_use]
+    pub fn new_period(delay: u32, period: u32) -> Self {
+        Self::Period {
+            remaining: delay,
+            period: NonZeroU32::new(period).unwrap_or(NonZeroU32::MIN),
+        }
+    }
+
+    #[expect(clippy::match_same_arms)]
     fn does_pass(self) -> bool {
         match self {
             Self::Always | Self::Shuffle => true,
             Self::Never => false,
             Self::After { .. } => false,
             Self::First { .. } => true,
+            Self::Period { remaining, .. } => remaining == 0,
         }
     }
     fn try_to_pass(&mut self) -> bool {
@@ -84,6 +102,15 @@ impl Continuation {
             Self::First { remaining } => {
                 *self = Self::new_first(remaining.get().saturating_sub(1));
                 true
+            }
+            Self::Period { remaining, period } => {
+                if *remaining == 0 {
+                    *remaining = period.get() - 1;
+                    true
+                } else {
+                    *remaining -= 1;
+                    false
+                }
             }
         }
     }

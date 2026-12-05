@@ -1010,6 +1010,56 @@ fn edits_survive_reset_without_saving_combat_damage_or_consumed_counters() {
 }
 
 #[test]
+fn periodic_parameters_edit_independently_and_reset_restores_the_configured_delay() {
+    use node_editor::{Edit, Number};
+    let mut viewer = Viewer::new();
+    let ctx = egui::Context::default();
+    viewer.apply_edits(
+        true,
+        &[Edit::Continuation(
+            NodeId(0),
+            Continuation::new_period(11, 13),
+        )],
+    );
+    for (old, value) in [("13", "5"), ("11", "0")] {
+        let _ = click_control(&mut viewer, &ctx, true, old);
+        replace_focused_text(&mut viewer, &ctx, true, value);
+        let _ = controls_frame(
+            &mut viewer,
+            &ctx,
+            true,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+    assert!(
+        matches!(viewer.world.player.nodes[0].continuation, Continuation::Period { period, remaining: 0 } if period.get() == 5)
+    );
+    assert!(
+        matches!(viewer.initial_player.nodes[0].continuation, Continuation::Period { period, remaining: 0 } if period.get() == 5)
+    );
+    viewer.world.turn_with_rng(&mut viewer.rng);
+    assert!(matches!(
+        viewer.world.player.nodes[0].continuation,
+        Continuation::Period { remaining: 4, .. }
+    ));
+    // Changing the period does not overwrite the current countdown or copy it to the reset tree.
+    viewer.apply_edits(true, &[Edit::Number(NodeId(0), Number::Period, 0)]);
+    assert!(
+        matches!(viewer.world.player.nodes[0].continuation, Continuation::Period { period, remaining: 4 } if period.get() == 1)
+    );
+    viewer.reset();
+    assert!(
+        matches!(viewer.world.player.nodes[0].continuation, Continuation::Period { period, remaining: 0 } if period.get() == 1)
+    );
+}
+
+#[test]
 fn editing_is_blocked_during_partial_turns_and_scheduled_playback() {
     use node_editor::Edit;
     let mut viewer = Viewer::new();

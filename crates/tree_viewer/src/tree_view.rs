@@ -396,6 +396,9 @@ fn paint_node(
         Continuation::Never => "Leaf".into(),
         Continuation::After { remaining } => format!("Wait: {remaining}"),
         Continuation::First { remaining } => format!("Passes: {remaining}"),
+        Continuation::Period { period, remaining } => {
+            format!("Wait: {remaining} / Period: {period}")
+        }
         Continuation::Shuffle => "shuffle".into(),
     };
 

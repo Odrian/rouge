@@ -40,7 +40,7 @@ pub fn save_tree(name: &str, tree: &CreatureTree) -> io::Result<()> {
     storage()?.set_item(&key, &json).map_err(js_error)
 }
 
-/// Reads fresh JSON; malformed data or a mismatched name is InvalidData.
+/// Reads fresh JSON; malformed data or a mismatched name is `InvalidData`.
 pub fn load_tree(name: &str) -> io::Result<CreatureTree> {
     let key = key(name)?;
     let json = storage()?

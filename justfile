@@ -13,7 +13,7 @@ ci:
     cargo build --workspace --quiet
     cargo test --workspace --all-targets --quiet --no-fail-fast
     cargo clippy --package tree_viewer --lib --no-default-features --target wasm32-unknown-unknown --quiet
-    trunk build --locked
+    trunk build --locked --quiet
 
 run-desktop:
     cargo run -p tree_viewer

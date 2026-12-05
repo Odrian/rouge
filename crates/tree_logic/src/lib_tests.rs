@@ -48,7 +48,7 @@ fn tree_files_preserve_combat_state_and_overwrite_after_branch_deletion() {
     tree.nodes[2].continuation = Continuation::Shuffle;
     tree.nodes[3].continuation = Continuation::Never;
     tree.nodes[4].continuation = Continuation::new_after(2);
-    tree.nodes[7].continuation = Continuation::new_first(1);
+    tree.nodes[7].continuation = Continuation::new_period(2, 3);
 
     storage::save_tree(&name, &tree).expect("save tree and create directory");
     assert!(path.is_file());
@@ -156,8 +156,14 @@ fn tree_storage_reports_file_errors_and_rejects_paths_as_names() {
         "nodes": [{"action": "None", "continuation": {"After": {"remaining": 0}}, "children": []}]
     })
     .to_string();
+    let zero_period = serde_json::json!({
+        "name": name,
+        "root": 0,
+        "nodes": [{"action": "None", "continuation": {"Period": {"period": 0, "remaining": 0}}, "children": []}]
+    }).to_string();
     for invalid_json in [
         "{",
+        &zero_period,
         r#"{"root":0,"nodes":[{"action":"None","continuation":"Always","children":[]}]}"#,
         &zero_counter,
     ] {

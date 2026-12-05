@@ -7,6 +7,7 @@ pub enum Number {
     MaxHp,
     Amount,
     Remaining,
+    Period,
 }
 
 pub enum Edit {
@@ -45,12 +46,20 @@ pub fn apply(tree: &mut CreatureTree, edits: &[Edit]) {
                             *amount = value;
                         }
                     }
+                    Number::Period => {
+                        if let Continuation::Period { remaining, .. } = node.continuation {
+                            node.continuation = Continuation::new_period(remaining, value);
+                        }
+                    }
                     Number::Remaining => match node.continuation {
                         Continuation::After { .. } => {
                             node.continuation = Continuation::new_after(value);
                         }
                         Continuation::First { .. } => {
                             node.continuation = Continuation::new_first(value);
+                        }
+                        Continuation::Period { period, .. } => {
+                            node.continuation = Continuation::new_period(value, period.get());
                         }
                         _ => {}
                     },
@@ -173,6 +182,12 @@ pub fn show(
             Part::Text("Passes: "),
             Part::Number(Number::Remaining, remaining.get(), u32::MAX),
         ],
+        Continuation::Period { remaining, period } => vec![
+            Part::Text("Wait: "),
+            Part::Number(Number::Remaining, remaining, u32::MAX),
+            Part::Text(" / Period: "),
+            Part::Number(Number::Period, period.get(), u32::MAX),
+        ],
         Continuation::Shuffle => vec![Part::Text("shuffle")],
     };
     ui.push_id("continuation", |ui| {
@@ -195,6 +210,7 @@ pub fn show(
                 ("Never", Continuation::Never),
                 ("Wait", Continuation::new_after(1)),
                 ("Passes", Continuation::new_first(1)),
+                ("Period", Continuation::new_period(0, 2)),
                 ("Shuffle", Continuation::Shuffle),
             ] {
                 let selected = core::mem::discriminant(&node.continuation)

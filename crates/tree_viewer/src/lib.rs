@@ -1,3 +1,5 @@
+#![allow(clippy::manual_string_new)]
+
 mod demo;
 mod file_browser;
 mod node_editor;
