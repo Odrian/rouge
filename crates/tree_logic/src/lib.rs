@@ -25,16 +25,27 @@ impl Node {
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Action {
-    IsHeart { hp: u32, max_hp: u32 },
+    /// `None` removes the healing cap; HP is still stored as a `u32`.
+    IsHeart {
+        hp: u32,
+        max_hp: Option<u32>,
+    },
     None,
-    Damage { amount: u32 },
-    HealSelf { amount: u32 },
+    Damage {
+        amount: u32,
+    },
+    HealSelf {
+        amount: u32,
+    },
 }
 
 impl Action {
     #[must_use]
     pub fn new_full_heart(hp: u32) -> Self {
-        Self::IsHeart { hp, max_hp: hp }
+        Self::IsHeart {
+            hp,
+            max_hp: Some(hp),
+        }
     }
     #[must_use]
     pub fn new_damage(amount: u32) -> Self {
@@ -554,7 +565,8 @@ impl Context<'_> {
                         &mut self.creature_playing.nodes[frame.node.0].action
                         && *hp > 0
                     {
-                        let restored = remaining.min(max_hp.saturating_sub(*hp));
+                        let restored =
+                            remaining.min(max_hp.unwrap_or(u32::MAX).saturating_sub(*hp));
                         *hp += restored;
                         remaining -= restored;
                     }

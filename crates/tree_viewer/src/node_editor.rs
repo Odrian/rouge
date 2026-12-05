@@ -16,6 +16,7 @@ pub enum Edit {
     Number(NodeId, Number, u32),
     AddChild(NodeId),
     Delete(NodeId),
+    RemoveHpLimit(NodeId),
 }
 
 pub fn apply(tree: &mut CreatureTree, edits: &[Edit]) {
@@ -23,20 +24,24 @@ pub fn apply(tree: &mut CreatureTree, edits: &[Edit]) {
     for edit in edits {
         match *edit {
             Edit::Delete(id) => deleted.push(id),
+            Edit::RemoveHpLimit(id) => {
+                if let Action::IsHeart { max_hp, .. } = &mut tree.nodes[id.0].action {
+                    *max_hp = None;
+                }
+            }
             Edit::Action(id, action) => tree.nodes[id.0].action = action,
             Edit::Continuation(id, continuation) => tree.nodes[id.0].continuation = continuation,
             Edit::Number(id, field, value) => {
                 let node = &mut tree.nodes[id.0];
                 match field {
                     Number::Hp => {
-                        if let Action::IsHeart { hp, max_hp } = &mut node.action {
-                            *hp = value.min(*max_hp);
+                        if let Action::IsHeart { hp, .. } = &mut node.action {
+                            *hp = value;
                         }
                     }
                     Number::MaxHp => {
-                        if let Action::IsHeart { hp, max_hp } = &mut node.action {
-                            *max_hp = value;
-                            *hp = (*hp).min(value);
+                        if let Action::IsHeart { max_hp, .. } = &mut node.action {
+                            *max_hp = Some(value);
                         }
                     }
                     Number::Amount => {
@@ -128,17 +133,17 @@ pub fn show(
         Action::None => vec![Part::Text("")],
         Action::IsHeart { hp, max_hp } => vec![
             Part::Text("HP: "),
-            Part::Number(Number::Hp, hp, max_hp),
+            Part::Number(Number::Hp, Some(hp)),
             Part::Text(" / "),
-            Part::Number(Number::MaxHp, max_hp, u32::MAX),
+            Part::Number(Number::MaxHp, max_hp),
         ],
         Action::Damage { amount } => vec![
             Part::Text("Attack: "),
-            Part::Number(Number::Amount, amount, u32::MAX),
+            Part::Number(Number::Amount, Some(amount)),
         ],
         Action::HealSelf { amount } => vec![
             Part::Text("Heal: "),
-            Part::Number(Number::Amount, amount, u32::MAX),
+            Part::Number(Number::Amount, Some(amount)),
         ],
     };
     ui.push_id("action", |ui| {
@@ -176,17 +181,17 @@ pub fn show(
         Continuation::Never => vec![Part::Text("Leaf")],
         Continuation::After { remaining } => vec![
             Part::Text("Wait: "),
-            Part::Number(Number::Remaining, remaining.get(), u32::MAX),
+            Part::Number(Number::Remaining, Some(remaining.get())),
         ],
         Continuation::First { remaining } => vec![
             Part::Text("Passes: "),
-            Part::Number(Number::Remaining, remaining.get(), u32::MAX),
+            Part::Number(Number::Remaining, Some(remaining.get())),
         ],
         Continuation::Period { remaining, period } => vec![
             Part::Text("Wait: "),
-            Part::Number(Number::Remaining, remaining, u32::MAX),
+            Part::Number(Number::Remaining, Some(remaining)),
             Part::Text(" / Period: "),
-            Part::Number(Number::Period, period.get(), u32::MAX),
+            Part::Number(Number::Period, Some(period.get())),
         ],
         Continuation::Shuffle => vec![Part::Text("shuffle")],
     };
@@ -234,7 +239,7 @@ pub fn show(
 
 enum Part {
     Text(&'static str),
-    Number(Number, u32, u32),
+    Number(Number, Option<u32>),
 }
 
 fn row(
@@ -263,7 +268,9 @@ fn row(
         .map(|(part, buffer)| {
             let text = match part {
                 Part::Text(text) => (*text).into(),
-                Part::Number(_, value, _) => buffer.clone().unwrap_or_else(|| value.to_string()),
+                Part::Number(_, value) => buffer
+                    .clone()
+                    .unwrap_or_else(|| value.map_or_else(|| "∞".into(), |value| value.to_string())),
             };
             ui.painter().layout_no_wrap(text, font.clone(), color)
         })
@@ -300,7 +307,7 @@ fn row(
         let text_rect = Rect::from_min_size(position, size);
         x += size.x;
 
-        if let Part::Number(field, value, max) = *part {
+        if let Part::Number(field, value) = *part {
             let id = ui.scope_id().with(("number", index));
             if let Some(mut buffer) = buffer {
                 let mut input_ui = ui.new_child(
@@ -312,6 +319,11 @@ fn row(
                     egui::TextEdit::singleline(&mut buffer)
                         .id(id)
                         .font(font.clone())
+                        .hint_text(if matches!(field, Number::MaxHp) {
+                            "∞" // show infinity with empty input MaxHp
+                        } else {
+                            ""
+                        })
                         .text_color(color)
                         .frame(egui::Frame::NONE)
                         .margin(0)
@@ -325,8 +337,12 @@ fn row(
                 let commit =
                     response.lost_focus() || ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if cancel || commit {
-                    if !cancel && let Ok(value) = buffer.parse::<u32>() {
-                        edits.push(Edit::Number(node, field, value.min(max)));
+                    if !cancel {
+                        if matches!(field, Number::MaxHp) && buffer.trim().is_empty() {
+                            edits.push(Edit::RemoveHpLimit(node));
+                        } else if let Ok(value) = buffer.parse::<u32>() {
+                            edits.push(Edit::Number(node, field, value));
+                        }
                     }
                     ui.ctx().data_mut(|data| data.remove::<String>(id));
                     response.surrender_focus();
@@ -341,8 +357,12 @@ fn row(
                     .on_hover_cursor(egui::CursorIcon::Text)
                     .clicked()
                 {
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(id, value.to_string()));
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(
+                            id,
+                            value.map_or_else(String::new, |value| value.to_string()),
+                        )
+                    });
                     ui.ctx().memory_mut(|memory| memory.request_focus(id));
                     ui.ctx().request_repaint();
                 }

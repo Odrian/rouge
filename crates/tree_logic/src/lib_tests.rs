@@ -10,7 +10,13 @@ fn node(action: Action, children: &[usize]) -> Node {
 }
 
 fn heart(hp: u32, children: &[usize]) -> Node {
-    node(Action::IsHeart { hp, max_hp: 10 }, children)
+    node(
+        Action::IsHeart {
+            hp,
+            max_hp: Some(10),
+        },
+        children,
+    )
 }
 
 fn hp(tree: &CreatureTree, index: usize) -> u32 {
@@ -43,6 +49,10 @@ fn tree_files_preserve_combat_state_and_overwrite_after_branch_deletion() {
             heart(0, &[]),
             node(Action::None, &[]),
         ],
+    };
+    tree.nodes[2].action = Action::IsHeart {
+        hp: 6,
+        max_hp: None,
     };
     tree.nodes[1].continuation = Continuation::new_first(2);
     tree.nodes[2].continuation = Continuation::Shuffle;
@@ -501,10 +511,16 @@ fn death_depends_on_potential_reachability() {
     tree.nodes[0].continuation = Continuation::Never;
     assert!(tree.is_dead());
 
-    tree.nodes[0].action = Action::IsHeart { hp: 1, max_hp: 10 };
+    tree.nodes[0].action = Action::IsHeart {
+        hp: 1,
+        max_hp: Some(10),
+    };
     assert!(!tree.is_dead());
 
-    tree.nodes[0].action = Action::IsHeart { hp: 0, max_hp: 10 };
+    tree.nodes[0].action = Action::IsHeart {
+        hp: 0,
+        max_hp: Some(10),
+    };
     tree.nodes[0].continuation = Continuation::Always;
     assert!(tree.is_dead());
 }
@@ -571,6 +587,48 @@ fn delayed_attack_starts_after_two_own_turns() {
         world.turn_with_rng(&mut rng);
         assert_eq!(hp(&world.enemy, 0), expected_hp);
         world.turn_with_rng(&mut rng);
+    }
+}
+
+#[test]
+fn unlimited_healing_respects_ancestor_order_death_and_integer_capacity() {
+    for (outer_hp, outer_max, inner_hp, inner_max, amount, expected_outer, expected_inner) in [
+        (10, None, 4, Some(5), 8, 17, 5),
+        (10, None, 9, Some(5), 8, 18, 9),
+        (10, Some(20), 4, None, 8, 10, 12),
+        (1, Some(10), u32::MAX - 1, None, 4, 4, u32::MAX),
+        (10, None, 0, None, 8, 10, 0),
+    ] {
+        let player = CreatureTree {
+            name: "healing".into(),
+            root: NodeId(0),
+            nodes: vec![
+                node(
+                    Action::IsHeart {
+                        hp: outer_hp,
+                        max_hp: outer_max,
+                    },
+                    &[1],
+                ),
+                node(
+                    Action::IsHeart {
+                        hp: inner_hp,
+                        max_hp: inner_max,
+                    },
+                    &[2],
+                ),
+                node(Action::new_heal(amount), &[]),
+            ],
+        };
+        let enemy = CreatureTree {
+            name: "target".into(),
+            root: NodeId(0),
+            nodes: vec![heart(10, &[])],
+        };
+        let mut world = World::new(player, enemy);
+        world.turn_with_rng(&mut StdRng::seed_from_u64(1));
+        assert_eq!(hp(&world.player, 0), expected_outer);
+        assert_eq!(hp(&world.player, 1), expected_inner);
     }
 }
 
@@ -677,7 +735,10 @@ fn destroying_one_monster_stops_only_its_attack() {
     assert_eq!(hp(&world.player, 0), 5);
 
     // Destroy this specific monster to check that its sibling still attacks.
-    world.enemy.nodes[1].action = Action::IsHeart { hp: 0, max_hp: 10 };
+    world.enemy.nodes[1].action = Action::IsHeart {
+        hp: 0,
+        max_hp: Some(10),
+    };
     assert_eq!(world.outcome(), None);
 
     world.turn_with_rng(&mut rng);

@@ -843,7 +843,10 @@ fn transferring_shuffled_and_damaged_branches_keeps_reset_ids_and_state_separate
     viewer.initial_player.nodes[3].continuation = Continuation::new_first(3);
     viewer.reset();
     viewer.world.player.nodes[1].children.reverse();
-    viewer.world.player.nodes[2].action = Action::IsHeart { hp: 3, max_hp: 10 };
+    viewer.world.player.nodes[2].action = Action::IsHeart {
+        hp: 3,
+        max_hp: Some(10),
+    };
     viewer.world.player.nodes[3].continuation = Continuation::new_first(1);
     let offset = viewer.world.enemy.nodes.len();
     let movement = BranchMove {
@@ -1006,6 +1009,148 @@ fn edits_survive_reset_without_saving_combat_damage_or_consumed_counters() {
     assert!(matches!(
         viewer.world.enemy.nodes[enemy_child.0].action,
         Action::HealSelf { amount: 2 }
+    ));
+}
+
+#[test]
+fn clearing_max_hp_shows_infinity_and_can_be_cancelled_or_restored_to_a_number() {
+    use node_editor::{Edit, Number};
+    let mut viewer = Viewer::new();
+    let ctx = egui::Context::default();
+    viewer.apply_edits(
+        true,
+        &[
+            Edit::Number(NodeId(0), Number::MaxHp, 37),
+            Edit::Number(NodeId(0), Number::Hp, 11),
+        ],
+    );
+    for cancel in [true, false] {
+        let _ = click_control(&mut viewer, &ctx, true, "37");
+        let _ = controls_frame(&mut viewer, &ctx, true, vec![]);
+        let _ = controls_frame(
+            &mut viewer,
+            &ctx,
+            true,
+            vec![
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+                egui::Event::Key {
+                    key: egui::Key::Backspace,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let (_, labels) = controls_frame(&mut viewer, &ctx, true, vec![]);
+        assert!(
+            labels.iter().any(|(label, _)| label == "∞"),
+            "an empty draft shows the infinity hint"
+        );
+        assert!(matches!(
+            viewer.world.player.nodes[0].action,
+            Action::IsHeart {
+                hp: 11,
+                max_hp: Some(37)
+            }
+        ));
+        if cancel {
+            let _ = controls_frame(
+                &mut viewer,
+                &ctx,
+                true,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert!(matches!(
+                viewer.world.player.nodes[0].action,
+                Action::IsHeart {
+                    max_hp: Some(37),
+                    ..
+                }
+            ));
+        } else {
+            assert!(matches!(
+                click_control(&mut viewer, &ctx, true, "Save"),
+                Some(BattleCommand::OpenFiles { .. })
+            ));
+        }
+    }
+    assert!(matches!(
+        viewer.world.player.nodes[0].action,
+        Action::IsHeart {
+            hp: 11,
+            max_hp: None
+        }
+    ));
+    assert!(matches!(
+        viewer.initial_player.nodes[0].action,
+        Action::IsHeart {
+            hp: 11,
+            max_hp: None
+        }
+    ));
+    viewer.reset();
+    let (_, labels) = controls_frame(&mut viewer, &ctx, true, vec![]);
+    assert!(labels.iter().any(|(label, _)| label == "∞"));
+    // Neither lowering the maximum nor editing HP clamps the other field.
+    for (old, value) in [("11", "50"), ("∞", "20"), ("50", "60")] {
+        let _ = click_control(&mut viewer, &ctx, true, old);
+        replace_focused_text(&mut viewer, &ctx, true, value);
+        let _ = controls_frame(
+            &mut viewer,
+            &ctx,
+            true,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        if old == "11" {
+            assert!(matches!(
+                viewer.world.player.nodes[0].action,
+                Action::IsHeart {
+                    hp: 50,
+                    max_hp: None
+                }
+            ));
+        }
+    }
+    assert!(matches!(
+        viewer.world.player.nodes[0].action,
+        Action::IsHeart {
+            hp: 60,
+            max_hp: Some(20)
+        }
+    ));
+    assert!(matches!(
+        viewer.initial_player.nodes[0].action,
+        Action::IsHeart {
+            hp: 60,
+            max_hp: Some(20)
+        }
+    ));
+    viewer.reset();
+    assert!(matches!(
+        viewer.world.player.nodes[0].action,
+        Action::IsHeart {
+            hp: 60,
+            max_hp: Some(20)
+        }
     ));
 }
 

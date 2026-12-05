@@ -386,7 +386,10 @@ fn paint_node(
     }
 
     let action = match node.action {
-        Action::IsHeart { hp, max_hp } => format!("HP: {hp} / {max_hp}"),
+        Action::IsHeart { hp, max_hp } => format!(
+            "HP: {hp} / {}",
+            max_hp.map_or_else(|| "∞".into(), |max_hp| max_hp.to_string())
+        ),
         Action::Damage { amount } => format!("Attack: {amount}"),
         Action::HealSelf { amount } => format!("Heal: {amount}"),
         Action::None => "".into(),

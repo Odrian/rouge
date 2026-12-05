@@ -16,7 +16,7 @@ fn frame(
                 NodeId(3),
                 &[
                     Part::Text("Attack: "),
-                    Part::Number(Number::Amount, 4, u32::MAX),
+                    Part::Number(Number::Amount, Some(4)),
                 ],
                 Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(156.0, 30.0)),
                 &FontId::proportional(17.0),
